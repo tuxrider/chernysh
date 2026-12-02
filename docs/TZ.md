@@ -145,7 +145,7 @@ class LLMProvider(Protocol):
 |---|---|---|
 | База | `https://api.giga.chat/v1` (у `/chat/completions` и `/v2/chat/completions` — сервер `https://api.giga.chat`) | 66–67, 1454 |
 | OAuth | `POST https://ngw.devices.sberbank.ru:9443/api/v2/oauth`, `Authorization: Basic base64(client_id:secret)`, обязательный `RqUID` = uuid4, `Content-Type: application/x-www-form-urlencoded`, тело `scope=GIGACHAT_API_PERS\|B2B\|CORP` | 256+ |
-| Токен | `access_token` + `expires_at` (unix, ~30 мин) | info |
+| Токен | `access_token` + `expires_at` (unix, ~30 мин). **Внимание:** в `api.yml` поле описано дважды и в разных единицах — пример `1679471442` (секунды, строки 39–40) и `Token.expires_at` «в миллисекундах» `1739784663483` (строка 2523). Нормализация по величине — ADR-0001 | info, 2523 |
 | Чат v1 | `POST /v1/chat/completions`: `model`, `messages[{role,content}]`, `stream`, `update_interval`, `functions`,`function_call`, `attachments`, `response_format`, `profanity_check`, `flags` | 954, 2071 |
 | Чат v2 | `POST /v2/chat/completions`: `messages[].content = [{text},{files}]`, `tools[{functions:{specifications:[...]}}]`, `tool_config{mode:auto\|forced, function_name\|tool_name}`, `model_options{temperature,top_p,max_tokens,response_format,parallel_tool_calls}`, `stream`, `update_interval` | 1454, 2735, 2808, 2856 |
 | Поток v1 | SSE `data: {...}` … `data: [DONE]` | 2035 |
@@ -164,7 +164,11 @@ class LLMProvider(Protocol):
 - Ретраи: `429` → `Retry-After` либо экспонента 1/2/4 с + джиттер 0–250 мс, максимум 3; `5xx` и сетевые — 2 попытки; `400/404/422` — без ретраев.
 - Таймауты: connect 10 с, read 120 с (стрим), total 300 с. Отмена — `task.cancel()` + закрытие потока; событие `done` с `finish_reason="cancelled"`.
 - Версия протокола: v2 по умолчанию для `GigaChat-2*`/`GigaChat-3*`, v1 как fallback при `404`/`422` на неподдерживаемые поля; конфиг `api_protocol = "auto"|"v1"|"v2"`.
-- `update_interval = 600` мс для стрима (снижает «заикание» речи); в `ask`/пайпах — 0.
+- `update_interval`: в конфиге — **миллисекунды** (`600`), в API — **секунды**
+  (`api.yml`: «минимальный интервал в секундах», строки 2173 v1 / 2808 v2),
+  адаптер конвертит `600 → 0.6`; в v1 поле на верхнем уровне запроса, в v2 —
+  внутри `model_options`. Снижает «заикание» речи; в `ask` и пайпах — 0.
+  Обоснование — ADR-0003.
 - Все запросы с `X-Request-ID` = uuid4 (для логов поддержки), `User-Agent: chernysh/<version>`.
 
 ### 4.3. OpenAI-совместимый провайдер (`kind = "openai"`)
@@ -652,6 +656,35 @@ DoD задачи (все пункты обязательны): код + типы
 ---
 
 ## 19. Открытые вопросы (проверить эмпирически, до соответствующей фазы)
+
+### Закрыто в Ф0 (замеры и разбор `api.yml` — подробности в `docs/adr/`)
+
+- **11. TLS к GigaChat без бандла невозможен** (ADR-0004). Замер 2026-12-02,
+  Windows 11 x64: `api.giga.chat:443` — `unable to get local issuer certificate`
+  и в системном хранилище, и в certifi; `ngw.devices.sberbank.ru:9443` —
+  `self-signed certificate in certificate chain`. Вывод: `verify=<ca_bundle>`
+  обязательно для `kind = "gigachat"`; `doctor` краснеет по CA только для такого
+  профиля, с локальным остаётся зелёным.
+- **12. Порт 9443 — только у хоста авторизации.** `api.giga.chat:9443` отвечает
+  `ConnectionRefusedError`, API живёт на 443 (`https://api.giga.chat/v1`,
+  подтверждает §4.1).
+- **13. `update_interval` — секунды, а не миллисекунды** (ADR-0003, правка §4.2
+  в этом же коммите). Расположение поля различается: v1 — верхний уровень,
+  v2 — `model_options`.
+- **14. `expires_at` в `api.yml` противоречив** (ADR-0001): секунды в примере
+  `/oauth`, миллисекунды в схеме `Token`. Решено нормализацией по величине.
+- **15. Аргументы функций у GigaChat — объект, а не строка JSON** (ADR-0005,
+  `FunctionCallArgsRequest`, строка 2685): у OpenAI `delta.tool_calls[].function.arguments`
+  — строка, приходящая фрагментами. Идентификаторы тоже разные:
+  `functions_state_id`/`tool_state_id` против `tool_calls[].id`.
+- **16. `usage` в v2 встречается в обоих наборах ключей**: `prompt_tokens/
+  completion_tokens` (пример потока, строка 1454) и `input_tokens/output_tokens`
+  (схема `ChatCompletionV2Response`, строка 2961). Адаптер читает оба.
+- **17. Причин завершения больше, чем в §3**: `function_call`,
+  `function_call_error`, `blacklist`, `request_blacklist`, `request_whitelist`,
+  `request_filter`, `response_blacklist` (строки 2035, 2961). Нормализация —
+  таблица `FINISH_MAP`: `function_call → tool_calls`, цензурное → `content_filter`,
+  `function_call_error → error`; незнакомая причина не роняет стрим (§18).
 
 1. Какие модели реально принимают аудио-вложения (`modalities` в `/models`) — влияет на Ф5 и на выбор ASR.
 2. `flags: ["execution_steps"]` в v2: что возвращает; можно ли строить `#trace` из ответа сервера вместо собственного трейса.

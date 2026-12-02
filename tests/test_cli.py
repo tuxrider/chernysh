@@ -1,0 +1,244 @@
+"""Дымные проверки CLI: ``ask``, ``doctor``, ``config`` (ТЗ §16, DoD Ф0).
+
+Сеть не используется: реестр подменяется транспортом из ``tests.helpers``,
+локальный сервер — закрытый порт discard (9), на нём ``doctor`` честно краснеет.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from chernysh import __version__
+from chernysh.__main__ import app
+from chernysh.core.openai_compat import OpenAICompatProvider
+from chernysh.core.registry import ProviderRegistry
+from tests.helpers import ScriptedServer, sse_response, sse_text
+
+CONFIG = """
+[provider]
+active = "local"
+
+[providers.local]
+kind = "openai"
+base_url = "http://127.0.0.1:9/v1"
+model = "qwen2.5:14b"
+supports = ["stream"]
+
+[providers.gigachat]
+kind = "gigachat"
+model = "GigaChat-2"
+"""
+UNREACHABLE = "http://127.0.0.1:9/v1"
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def app_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Конфиг во временном каталоге + указатель ``CHERNYSH_CONFIG``."""
+    path = tmp_path / "config.toml"
+    path.write_text(CONFIG, encoding="utf-8")
+    monkeypatch.setenv("CHERNYSH_CONFIG", str(path))
+    return path
+
+
+@pytest.fixture
+def local_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptedServer]:
+    """Подменить построение адаптера: запросы уходят в MockTransport."""
+    server = ScriptedServer([sse_response(sse_text("openai_text"))])
+    monkeypatch.setattr(ProviderRegistry, "_build", _builder(server))
+    yield server
+
+
+@pytest.fixture
+def broken_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptedServer]:
+    """Сервер, который недоступен на всех попытках (проверка «Ошибка:» в выводе)."""
+    server = ScriptedServer([_unavailable() for _ in range(4)])
+    monkeypatch.setattr(ProviderRegistry, "_build", _builder(server))
+    yield server
+
+
+def _builder(server: ScriptedServer) -> object:
+    def _build(self: ProviderRegistry, name: str, profile: object) -> OpenAICompatProvider:
+        client = httpx.AsyncClient(base_url=UNREACHABLE, transport=server.transport)
+        return OpenAICompatProvider(
+            name=name,
+            profile=profile,  # type: ignore[arg-type]
+            secret="",
+            client=client,
+            rng=lambda: 0.0,
+        )
+
+    return _build
+
+
+def _unavailable() -> httpx.Response:
+    return httpx.Response(
+        503,
+        json={"error": {"message": "upstream down"}},
+        headers={"content-type": "application/json"},
+    )
+
+
+def test_version_prints_version(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    result = runner.invoke(app, ["version"])
+
+    # Assert
+    assert result.exit_code == 0
+    assert result.stdout.strip() == __version__
+
+
+def test_ask_without_prompt_explains_usage(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    result = runner.invoke(app, ["ask"], input="")
+
+    # Assert: подсказка человеческим языком, а не трейсбек (§17.6)
+    assert result.exit_code == 1
+    assert "stdin" in result.stdout
+
+
+def test_ask_streams_answer_from_local_server(
+    runner: CliRunner, app_config: Path, local_server: ScriptedServer
+) -> None:
+    # Act
+    result = runner.invoke(app, ["ask", "Привет", "--provider", "local"])
+
+    # Assert: стрим напечатан целиком, по предложениям (DoD Ф0)
+    assert result.exit_code == 0
+    assert "Привет." in result.stdout
+    assert "Как дела?" in result.stdout
+
+
+def test_ask_prints_spoken_error_without_traceback(
+    runner: CliRunner, app_config: Path, broken_server: ScriptedServer
+) -> None:
+    # Act
+    result = runner.invoke(app, ["ask", "Привет"])
+
+    # Assert: «Ошибка:» + человеческая фраза, без трейсбека (§11, §17.6)
+    assert result.stdout.startswith("Ошибка:")
+    assert "Сервис недоступен" in result.stdout
+    assert "Traceback" not in result.stdout
+
+
+def test_doctor_reports_unreachable_local_server(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: ненулевой код и понятная фраза (ТЗ §5, DoD Ф0)
+    assert result.exit_code == 1
+    assert UNREACHABLE in result.stdout
+
+
+def test_doctor_covers_required_checks(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: строки отчёта из §5 присутствуют, каждая — отдельной строкой (§11)
+    for label in (
+        "Версия:",
+        "ОС:",
+        "Python:",
+        "Файл конфига:",
+        "CA-бандл:",
+        "Keyring:",
+        "Активный профиль:",
+        "Доступность адреса:",
+    ):
+        assert any(line.startswith(label) for line in result.stdout.splitlines()), label
+
+
+def test_config_show_never_prints_secret(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    app_config.write_text(
+        CONFIG.replace('model = "qwen2.5:14b"', 'model = "qwen2.5:14b"\napi_key = "sk-leave-me"'),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("chernysh.config._keyring_backend", lambda: None)
+
+    # Act
+    result = runner.invoke(app, ["config", "show"])
+
+    # Assert (инвариант §1.2.5)
+    assert result.exit_code == 0
+    assert "sk-leave-me" not in result.stdout
+
+
+def test_config_init_writes_template(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    target = tmp_path / "fresh" / "config.toml"
+    monkeypatch.setenv("CHERNYSH_CONFIG", str(target))
+
+    # Act
+    result = runner.invoke(app, ["config", "init"])
+
+    # Assert
+    assert result.exit_code == 0
+    assert target.is_file()
+    assert "[providers.local]" in target.read_text(encoding="utf-8")
+
+
+def test_phase_commands_exit_cleanly(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    results = [runner.invoke(app, [command]) for command in ("chat", "web", "tui")]
+
+    # Assert: команды есть, но честны про фазу (ТЗ §16 порядок фаз)
+    assert [result.exit_code for result in results] == [64, 64, 64]
+    assert all("фаза" in result.stdout for result in results)
+
+
+def test_ask_reads_prompt_from_stdin(
+    runner: CliRunner, app_config: Path, local_server: ScriptedServer
+) -> None:
+    # Act
+    result = runner.invoke(app, ["ask"], input="Привет из пайпа\n")
+
+    # Assert
+    assert result.exit_code == 0
+    assert local_server.json_bodies[-1]["messages"][0]["content"] == "Привет из пайпа"
+
+
+def test_ctrl_c_stops_stream_and_reports_cancellation(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: сервер отдаёт одно предложение и обрывается по KeyboardInterrupt (§6.1)
+    monkeypatch.setattr(
+        ProviderRegistry, "_build", lambda self, name, profile: InterruptedProvider()
+    )
+
+    # Act
+    result = runner.invoke(app, ["ask", "Привет"])
+
+    # Assert: частичный ответ не потерян, код выхода — отмена
+    assert result.exit_code == 130
+    assert "Привет." in result.stdout
+    assert "Остановлено" in result.stdout
+
+
+class InterruptedProvider:
+    """Провайдер, который прерывается на середине ответа."""
+
+    kind = "openai"
+    name = "interrupted"
+
+    async def chat(self, req: object) -> object:
+        from chernysh.core.provider import Delta
+
+        yield Delta(text="Привет.")
+        raise KeyboardInterrupt
+
+    async def aclose(self) -> None:
+        return None

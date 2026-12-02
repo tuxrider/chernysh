@@ -1,0 +1,491 @@
+"""Точка входа CLI: ``ask``, ``doctor``, ``config`` (ТЗ §2, §5, §16 Ф0).
+
+Команды ``chat``/``web``/``tui`` объявлены, но относятся к Ф1/Ф3/Ф4 и честно об
+этом сообщают: порядок фаз строгий (ТЗ §16).
+
+Правила слоя: строки — только через ``i18n`` (§17.5); печать — здесь, логика —
+в ``core`` (§17.3); отмена — ``Ctrl+C`` для line-mode с сохранением частичного
+ответа (§6.1).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import getpass
+import platform
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+import typer
+
+from . import __version__
+from .config import (
+    GIGACHAT_API_BASE,
+    ProviderProfile,
+    Settings,
+    config_path,
+    get_secret,
+    init_config,
+    keyring_available,
+    load_settings,
+    resolve_ca_bundle,
+    set_secret,
+    verify_paths_writable,
+)
+from .core.capabilities import ProbeResult, probe
+from .core.events import EventBus, StreamProjector, spoken_for
+from .core.provider import ChatRequest, LLMProvider, Message, ProviderError
+from .core.registry import ProviderRegistry
+from .i18n import Translator, translator
+
+app = typer.Typer(
+    add_completion=False,
+    no_args_is_help=True,
+    help="Chernysh — доступный агентный харнес (GigaChat + OpenAI-совместимые API).",
+)
+config_cmd = typer.Typer(no_args_is_help=True, help="Конфигурация и секреты (ТЗ §5).")
+app.add_typer(config_cmd, name="config")
+
+EXIT_OK = 0
+EXIT_FAIL = 1
+EXIT_CANCELLED = 130
+EXIT_PHASE = 64
+TCP_PROBE_TIMEOUT_S = 2.0
+
+
+@dataclass(slots=True)
+class Row:
+    """Строка отчёта ``doctor``: метка, значение, признак успеха."""
+
+    label: str
+    value: str
+    ok: bool = True
+
+
+def _emit(text: str) -> None:
+    """Единая точка записи в stdout — вывод плоский, без рамок и цвета (§11)."""
+    typer.echo(text)
+
+
+def _context(provider: str = "") -> tuple[Settings, Translator]:
+    settings = load_settings()
+    if provider:
+        selection = settings.provider.model_copy(update={"active": provider})
+        settings = settings.model_copy(update={"provider": selection})
+    return settings, translator(settings.ui.locale)
+
+
+# --- ask --------------------------------------------------------------------
+
+
+@app.command()
+def ask(
+    text: str = typer.Argument("", help="Текст запроса; пусто — прочитать из stdin."),
+    provider: str = typer.Option("", "--provider", "-p", help="Имя профиля из конфига."),
+    model: str = typer.Option("", "--model", "-m", help="Модель вместо значения профиля."),
+    no_stream: bool = typer.Option(False, "--no-stream", help="Запросить ответ целиком."),
+) -> None:
+    """Один запрос к активному профилю, стрим в stdout (ТЗ §16 Ф0)."""
+    prompt = text.strip() or _read_stdin()
+    if not prompt:
+        _emit(translator().t("cli.ask_usage"))
+        raise typer.Exit(EXIT_FAIL)
+    settings, tr = _context(provider)
+    registry = ProviderRegistry(settings)
+    try:
+        client = registry.get()
+    except ProviderError as err:
+        _emit(f"{tr.t('cli.error_prefix')}{spoken_for(err, tr)}")
+        raise typer.Exit(EXIT_FAIL) from err
+    profile = registry.profile()
+    req = ChatRequest(
+        model=model or profile.model,
+        messages=[Message(role="user", content=prompt)],
+        stream=not no_stream,
+        temperature=profile.temperature,
+        top_p=profile.top_p,
+        max_tokens=profile.max_tokens,
+        # в ask и пайпах интервал стрима — 0: печатаем сразу, речью не «заикаемся» (§4.2)
+        update_interval_ms=0,
+    )
+    # aclose выполнен внутри _stream_answer: клиент и ответ живут в одном стеке
+    raise typer.Exit(asyncio.run(_stream_answer(client, req, tr)))
+
+
+async def _stream_answer(client: LLMProvider, req: ChatRequest, tr: Translator) -> int:
+    """Прогнать стрим через проектор событий и напечатать его.
+
+    Args:
+        client: активный провайдер.
+        req: запрос с историей из одного сообщения (инструменты — Ф2).
+        tr: переводчик локали конфига.
+
+    Returns:
+        Код выхода: 0 — ответ получен, 1 — ошибка, 130 — отменено.
+    """
+    bus = EventBus()
+    projector = StreamProjector(bus, session_id="ask", tr=tr, model=req.model)
+    queue = bus.subscribe()
+    printer = asyncio.create_task(_print_stream(queue, tr))
+    code = EXIT_OK
+    try:
+        await projector.status("connecting")
+        async for event in client.chat(req):
+            await projector.provider(event)
+    except asyncio.CancelledError:
+        await projector.done("cancelled")
+        code = EXIT_CANCELLED
+    except KeyboardInterrupt:
+        await projector.done("cancelled")
+        code = EXIT_CANCELLED
+    except ProviderError as err:
+        await projector.error(err)
+        await projector.done("error")
+        code = EXIT_FAIL
+    finally:
+        await projector.status("idle")
+        if "done" not in projector.bus.types():
+            # печать обязана допечатать хвост: без done подписчик не завершится
+            await projector.done("error")
+        with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+            await asyncio.wait_for(printer, timeout=5.0)
+        await client.aclose()
+    return code
+
+
+async def _print_stream(queue: asyncio.Queue[Any], tr: Translator) -> None:
+    """Печать порциями по предложениям, а не по токенам (ТЗ §11)."""
+    buffer = ""
+    while True:
+        event = await queue.get()
+        if event.type == "delta":
+            buffer += str(event.payload.get("text", ""))
+            while True:
+                sentence, rest = _split_sentence(buffer)
+                if sentence is None:
+                    break
+                _emit(sentence)
+                buffer = rest
+        elif event.type == "error":
+            _emit(f"{tr.t('cli.error_prefix')}{event.payload.get('spoken', '')}")
+        elif event.type == "done":
+            tail = buffer.strip()
+            if tail:
+                _emit(tail)
+            if event.payload.get("finish_reason") == "cancelled":
+                # golden-строка §8.2: «Остановлено.» — та же фраза в речи и в CLI
+                _emit(tr.t("speech.cancelled"))
+            return
+
+
+def _split_sentence(buffer: str) -> tuple[str | None, str]:
+    """Отрезать первое предложение; ``None`` — точки ещё не было.
+
+    Сокращения и «точка между цифрами» — задача ``a11y/chunker.py`` в Ф1
+    (ТЗ §8.1); здесь только граница по первому знаку препинания.
+    """
+    for position, char in enumerate(buffer):
+        if char in ".!?…":
+            return buffer[: position + 1].strip(), buffer[position + 1 :]
+    return None, buffer
+
+
+def _read_stdin() -> str:
+    """Запрос из пайпа (``echo ... | chernysh ask``); в TTY — пусто."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    return sys.stdin.read().strip()
+
+
+# --- doctor -----------------------------------------------------------------
+
+
+@app.command()
+def doctor(
+    probe_capabilities: bool = typer.Option(
+        False, "--probe", help="Принудительная проба возможностей, кэш игнорируется (§5)."
+    ),
+) -> None:
+    """Диагностика: конфиг, CA, keyring, токен, доступность, возможности (§5)."""
+    settings, tr = _context()
+    rows = asyncio.run(_doctor(settings, tr, probe_capabilities))
+    _emit(tr.t("doctor.title"))
+    for row in rows:
+        _emit(f"{row.label}: {row.value}")
+    raise typer.Exit(EXIT_OK if all(row.ok for row in rows) else EXIT_FAIL)
+
+
+async def _doctor(settings: Settings, tr: Translator, do_probe: bool) -> list[Row]:
+    rows = [
+        Row(tr.t("doctor.version"), __version__),
+        _base_row(tr),
+        _python_row(tr),
+        _config_row(tr),
+        _keyring_row(tr),
+    ]
+    rows.append(_sandbox_row(settings, tr))
+    name = settings.active_name()
+    try:
+        profile = settings.profile(name)
+    except KeyError:
+        missing = tr.t("config.profile_missing", name=name)
+        return [*rows, Row(tr.t("doctor.profile"), missing, False)]
+    registry = ProviderRegistry(settings)
+    rows.append(Row(tr.t("doctor.profile"), f"{name} ({profile.kind})"))
+    # CA нужен только GigaChat: ngw.devices.sberbank.ru и api.giga.chat идут
+    # с корнем Минцифры, которого нет ни в certifi, ни в системном store (ADR-0004)
+    rows.append(_ca_row(profile.kind, tr))
+    rows.append(Row(tr.t("doctor.model"), profile.model or tr.t("common.unknown")))
+    rows.append(Row(tr.t("doctor.base_url"), _base_url(profile)))
+    rows.extend(await _connection_rows(registry, name, profile, tr, do_probe))
+    await registry.aclose()
+    return rows
+
+
+def _base_row(tr: Translator) -> Row:
+    system = f"{platform.system()} {platform.release()} ({platform.machine()})"
+    return Row(tr.t("doctor.os"), system)
+
+
+def _python_row(tr: Translator) -> Row:
+    return Row(tr.t("doctor.python"), platform.python_version())
+
+
+def _config_row(tr: Translator) -> Row:
+    path = config_path()
+    if path.is_file():
+        return Row(tr.t("doctor.config"), str(path))
+    return Row(tr.t("doctor.config"), f"{path} — {tr.t('doctor.config_missing')}", True)
+
+
+def _ca_row(kind: str, tr: Translator) -> Row:
+    """Строка про CA. Отсутствие бандла — отказ только для ``gigachat`` (§4.2)."""
+    ca, source = resolve_ca_bundle()
+    if ca is not None:
+        return Row(tr.t("doctor.ca"), f"{ca} — {tr.t(source)}")
+    if kind == "gigachat":
+        return Row(tr.t("doctor.ca"), tr.t("doctor.ca_missing"), False)
+    return Row(tr.t("doctor.ca"), f"{tr.t('doctor.ca_system')} ({tr.t('common.skipped')})")
+
+
+def _keyring_row(tr: Translator) -> Row:
+    ok = keyring_available()
+    return Row(
+        tr.t("doctor.keyring"),
+        tr.t("doctor.keyring_ok") if ok else tr.t("doctor.keyring_missing"),
+        ok,
+    )
+
+
+def _sandbox_row(settings: Settings, tr: Translator) -> Row:
+    sandbox = Path(settings.agent.sandbox_root).expanduser()
+    ok = verify_paths_writable(sandbox)
+    value = tr.t("doctor.sandbox_ok") if ok else tr.t("doctor.sandbox_fail", path=str(sandbox))
+    return Row(tr.t("doctor.sandbox"), value, ok)
+
+
+def _base_url(profile: ProviderProfile) -> str:
+    return profile.base_url or GIGACHAT_API_BASE
+
+
+async def _connection_rows(
+    registry: ProviderRegistry,
+    name: str,
+    profile: ProviderProfile,
+    tr: Translator,
+    do_probe: bool,
+) -> list[Row]:
+    url = _base_url(profile)
+    reachable = await _tcp_reachable(url)
+    rows = [
+        Row(
+            tr.t("doctor.reachable"),
+            tr.t("doctor.reachable_ok") if reachable else tr.t("doctor.reachable_fail", url=url),
+            reachable,
+        )
+    ]
+    if not reachable:
+        return rows
+    secret = get_secret(name, registry.settings)
+    if profile.kind == "gigachat" and not secret:
+        hint = tr.t("secret.set_hint", profile=name)
+        return [*rows, Row(tr.t("doctor.token"), tr.t("doctor.token_missing", reason=hint), False)]
+    client = registry.get(name)
+    rows.extend(await _auth_rows(client, profile, tr))
+    if do_probe:
+        rows.append(await _probe_row(client, profile, tr))
+    return rows
+
+
+async def _auth_rows(client: LLMProvider, profile: ProviderProfile, tr: Translator) -> list[Row]:
+    ttl = getattr(client, "token_ttl", None)
+    getter = getattr(client, "access_token", None)
+    if not callable(getter):
+        return await _models_row(client, tr)
+    try:
+        await getter()
+    except ProviderError as err:
+        reason = tr.t("doctor.token_missing", reason=spoken_for(err, tr))
+        return [Row(tr.t("doctor.token"), reason, False)]
+    remaining = int(ttl()) if callable(ttl) else 0
+    rows = [Row(tr.t("doctor.token"), tr.t("doctor.token_ok", n=remaining))]
+    balance = getattr(client, "balance", None)
+    if callable(balance):
+        try:
+            total = await balance()
+        except ProviderError as err:
+            rows.append(Row(tr.t("doctor.balance"), spoken_for(err, tr), False))
+        else:
+            if total is not None:
+                rows.append(Row(tr.t("doctor.balance"), tr.t("doctor.balance_value", n=total)))
+    return rows
+
+
+async def _models_row(client: LLMProvider, tr: Translator) -> list[Row]:
+    try:
+        models = await client.models()
+    except ProviderError as err:
+        return [Row(tr.t("doctor.models"), spoken_for(err, tr), False)]
+    if not models:
+        return [Row(tr.t("doctor.models"), tr.t("doctor.models_none"), True)]
+    return [Row(tr.t("doctor.models"), tr.t("doctor.models_count", n=len(models)))]
+
+
+async def _probe_row(client: LLMProvider, profile: ProviderProfile, tr: Translator) -> Row:
+    result: ProbeResult = await probe(client, model=profile.model, force=True)
+    caps = result.capabilities
+    value = ", ".join(
+        tr.t("doctor.cap_line", name=name, value=_yes_no(flag, tr))
+        for name, flag in _cap_flags(caps)
+    )
+    if not result.ok and result.error is not None:
+        value = f"{value} — {tr.t('doctor.probe_failed', reason=spoken_for(result.error, tr))}"
+    return Row(tr.t("doctor.capabilities"), value, result.ok)
+
+
+def _cap_flags(caps: Any) -> Sequence[tuple[str, bool]]:
+    return [
+        ("stream", caps.stream),
+        ("tools", caps.tools),
+        ("json_schema", caps.json_schema),
+        ("token_count", caps.token_count),
+        ("reasoning", caps.reasoning),
+        ("files", caps.files),
+    ]
+
+
+def _yes_no(flag: bool, tr: Translator) -> str:
+    return tr.t("common.yes") if flag else tr.t("common.no")
+
+
+async def _tcp_reachable(url: str) -> bool:
+    """TCP-коннект на 2 с — «сервер вообще поднят» (§5, для локальных профилей)."""
+    try:
+        parsed = httpx.URL(url)
+    except ValueError:
+        return False
+    host = parsed.host
+    if not host:
+        return False
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        async with asyncio.timeout(TCP_PROBE_TIMEOUT_S):
+            _reader, writer = await asyncio.open_connection(host, port)
+    except (OSError, TimeoutError):
+        return False
+    writer.close()
+    with contextlib.suppress(OSError):
+        await writer.wait_closed()
+    return True
+
+
+# --- config -----------------------------------------------------------------
+
+
+@config_cmd.command("show")
+def config_show() -> None:
+    """Показать профили. Секреты не печатаются (§1.2.5)."""
+    settings, tr = _context()
+    _emit(f"{tr.t('config.path')}: {settings.loaded_from or config_path()}")
+    _emit(f"{tr.t('config.active')}: {settings.active_name()}")
+    _emit(f"{tr.t('config.providers')}:")
+    for name, profile in settings.providers.items():
+        has_secret = bool(get_secret(name, settings))
+        state = tr.t("common.yes") if has_secret else tr.t("config.masked")
+        _emit(
+            f"  {name}: {profile.kind} | {profile.model or '-'} | "
+            f"{profile.base_url or '-'} | key={state}"
+        )
+
+
+@config_cmd.command("init")
+def config_init(
+    force: bool = typer.Option(False, "--force", help="Перезаписать существующий файл."),
+) -> None:
+    """Создать config.toml из шаблона."""
+    path, created = init_config(force=force)
+    _emit(f"{config_path()} {'ok' if created else 'exists'} -> {path}")
+
+
+@config_cmd.command("set-key")
+def config_set_key(
+    profile: str = typer.Option("", "--profile", "-p", help="Имя профиля из конфига."),
+) -> None:
+    """Записать секрет в keyring без эха и без истории (ТЗ §5)."""
+    settings, tr = _context()
+    name = profile or settings.active_name()
+    value = getpass.getpass(tr.t("secret.prompt")).strip()
+    if not value:
+        _emit(tr.t("secret.not_saved"))
+        raise typer.Exit(EXIT_FAIL)
+    if not set_secret(name, value):
+        _emit(tr.t("secret.not_saved"))
+        raise typer.Exit(EXIT_FAIL)
+    _emit(tr.t("secret.saved", name=f"chernysh:{name}"))
+
+
+# --- команды будущих фаз -----------------------------------------------------
+
+
+def _phase_hint(phase: str, tr: Translator) -> None:
+    _emit(f"{tr.t('cli.error_prefix')}{phase}")
+    raise typer.Exit(EXIT_PHASE)
+
+
+@app.command()
+def chat() -> None:
+    """Line-mode диалог — фаза Ф1 (ТЗ §11)."""
+    _phase_hint("chat — фаза Ф1", translator())
+
+
+@app.command()
+def web(host: str = "127.0.0.1", port: int = 8765) -> None:
+    """Web GUI — фаза Ф3 (ТЗ §10)."""
+    del host, port
+    _phase_hint("web — фаза Ф3", translator())
+
+
+@app.command()
+def tui() -> None:
+    """Textual-интерфейс — фаза Ф1/Ф4 (ТЗ §12)."""
+    _phase_hint("tui — фаза Ф4", translator())
+
+
+@app.command()
+def version() -> None:
+    """Версия приложения (для PyInstaller smoke-теста, ТЗ §14)."""
+    _emit(__version__)
+
+
+def main() -> None:
+    """Точка входа ``python -m chernysh``; код выхода ставит ``typer.Exit``."""
+    app()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

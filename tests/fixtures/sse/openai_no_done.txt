@@ -1,0 +1,4 @@
+data: {"choices":[{"index":0,"delta":{"content":"Привет. "}}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"Как дела?"},"finish_reason":"stop"}]}
+

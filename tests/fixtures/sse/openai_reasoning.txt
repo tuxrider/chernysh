@@ -1,0 +1,10 @@
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"Думаю "}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"о ответе."}}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"Привет. "},"finish_reason":"stop"}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"Как дела?"}}]}
+
+data: [DONE]
+

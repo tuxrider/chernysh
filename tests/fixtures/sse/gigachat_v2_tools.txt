@@ -1,0 +1,6 @@
+event: response.message.delta
+data: {"choices":[{"delta":{"content":[{"function_call":{"name":"get_weather","arguments":{"city":"Болхов"}}}],"role":"assistant"},"index":0}],"object":"chat.completion"}
+
+event: response.message.done
+data: {"choices":[{"delta":{"content":""},"index":0,"finish_reason":"function_call"}],"usage":{"input_tokens":10,"output_tokens":4,"total_tokens":14}}
+

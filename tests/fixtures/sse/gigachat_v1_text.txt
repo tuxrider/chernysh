@@ -1,0 +1,8 @@
+data: {"choices":[{"delta":{"role":"assistant","content":"Привет. "},"index":0,"finish_reason":null}],"created":1754637655,"model":"GigaChat:2.0.28.2","object":"chat.completion"}
+
+data: {"choices":[{"delta":{"content":"Как дела?"},"index":0,"finish_reason":null}],"created":1754637655,"object":"chat.completion"}
+
+data: {"choices":[{"delta":{"content":""},"index":0,"finish_reason":"stop"}],"created":1754637655,"usage":{"prompt_tokens":5,"completion_tokens":7,"total_tokens":12}}
+
+data: [DONE]
+

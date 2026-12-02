@@ -1,0 +1,6 @@
+event: response.message.delta
+data: {"choices":[{"delta":{"content":"Не могу "},"index":0}]}
+
+event: response.message.done
+data: {"choices":[{"delta":{"content":""},"index":0,"finish_reason":"response_blacklist"}]}
+

@@ -1,0 +1,9 @@
+event: response.message.delta
+data: {"choices":[{"delta":{"content":[{"text":"Привет. "}]},"index":0}]}
+
+event: response.message.delta
+data: {"choices":[{"delta":{"content":[{"text":"Как дела?"}]},"index":0}]}
+
+event: response.message.done
+data: {"choices":[{"finish_reason":"stop"}],"usage":{"input_tokens":4,"output_tokens":6,"total_tokens":10}}
+

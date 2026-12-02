@@ -1,0 +1,96 @@
+[project]
+name = "chernysh"
+version = "0.0.0"
+description = "Chernysh — доступный агентный харнес (GigaChat + OpenAI-совместимые API)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Chernysh" }]
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "typer>=0.12",
+    "keyring>=25",
+]
+
+[project.optional-dependencies]
+# Фазы Ф1+ (речь). В Ф0 не используются, но пути зависимости зафиксированы в ТЗ §2.
+tui = ["textual>=0.80"]
+web = ["starlette>=0.40", "uvicorn>=0.30"]
+
+[project.scripts]
+chernysh = "chernysh.__main__:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<2"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+module-name = "chernysh"
+
+[tool.ruff]
+line-length = 100                       # ТЗ §2, а не 88 из скилла
+target-version = "py312"
+src = ["src", "tests"]
+exclude = [".venv", "__pycache__", "docs"]
+
+[tool.ruff.lint]
+# набор из скилла tooling/lint-ruff + ASYNC/T20 под требования ТЗ
+select = [
+    "E", "F", "W", "I", "UP", "B", "BLE", "SIM", "PTH", "RUF",  # скилл
+    "S110", "S112",                                              # no silent try/except
+    "ASYNC",                                                     # ядро только async
+    "T20",                                                       # print() запрещён в core (ТЗ §17.3)
+    "C4", "RET",
+]
+ignore = [
+    "B008",
+    # UI, документация и комментарии проекта — русские (ТЗ §1): «похожие на латиницу»
+    # кириллические символы — норма, а не ошибка. Отключение зафиксировано в ADR-0006.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+fixable = ["ALL"]
+unfixable = ["F841", "ERA001"]
+
+[tool.ruff.lint.flake8-bandit]
+check-typed-exception = true
+
+[tool.ruff.lint.per-file-ignores]
+# печать разрешена только на границах процесса (CLI/web-статика/тесты)
+"src/chernysh/__main__.py" = ["T20"]
+"src/chernysh/frontends/*" = ["T20"]
+"tests/*" = ["T20", "S101", "ARG001", "PLR2004"]
+"scripts/*" = ["T201"]
+"**/__init__.py" = ["F401"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["chernysh"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+disallow_any_generics = true
+files = ["src/chernysh/core", "src/chernysh/a11y", "src/chernysh/config.py", "src/chernysh/i18n"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+addopts = ["-ra", "--tb=short", "--strict-markers"]
+markers = [
+    "contract: одинаковый сценарий на двух фейковых провайдерах (ТЗ §14)",
+    "golden: буквальное сравнение озвученных строк (ТЗ §8.2)",
+    "network: требует реальной сети, в CI выключен",
+]
+filterwarnings = ["error", "ignore::DeprecationWarning"]

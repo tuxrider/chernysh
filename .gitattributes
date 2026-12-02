@@ -1,0 +1,13 @@
+# Репозиторий хранит LF; CRLF получает только то, что требует Windows-тулинг.
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.yml text eol=lf
+*.pem text eol=lf
+*.iss text eol=crlf
+*.desktop text eol=lf
+*.spec text eol=lf
+*.png binary
+*.ico binary

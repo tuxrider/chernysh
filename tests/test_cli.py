@@ -18,11 +18,12 @@ import pytest
 from typer.testing import CliRunner
 
 from chernysh import __version__
-from chernysh.__main__ import app
+from chernysh.__main__ import EXIT_FAIL, app
 from chernysh.config import data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
+from chernysh.i18n import translator
 from tests.helpers import ScriptedServer, sse_response, sse_text
 
 CONFIG = """
@@ -40,6 +41,9 @@ kind = "gigachat"
 model = "GigaChat-2"
 """
 UNREACHABLE = "http://127.0.0.1:9/v1"
+
+#: вымышленный секрет: если он мелькнёт в выводе, тест падает (§1.2.5)
+SECRET = "s3cr3t-never-echoed"
 
 
 @pytest.fixture
@@ -473,3 +477,71 @@ def test_speech_off_beats_named_backend(runner: CliRunner, app_config: Path) -> 
     # Assert
     assert result.exit_code == 0
     assert not speech_log_path().exists()
+
+
+def test_config_init_creates_a_file_once(runner: CliRunner, app_config: Path) -> None:
+    """П‑1 1: конфиг создаётся одной командой и не затирается молча (§5)."""
+    # Arrange
+    app_config.unlink()
+
+    # Act
+    first = runner.invoke(app, ["config", "init"])
+    second = runner.invoke(app, ["config", "init"])
+
+    # Assert
+    assert first.exit_code == 0
+    assert app_config.exists()
+    assert "ok" in first.stdout
+    assert "exists" in second.stdout
+    assert "[provider]" in app_config.read_text(encoding="utf-8")
+
+
+def test_set_key_reads_the_secret_without_echo(runner: CliRunner, app_config: Path) -> None:
+    """П‑1 1: ключ вводится без эха и не попадает ни в вывод, ни в конфиг (§5)."""
+
+    # Arrange: getpass и keyring подменены, `input` запрещён
+    prompts: list[str] = []
+
+    def fake_getpass(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return SECRET
+
+    def no_input(*args: object, **kwargs: object) -> str:
+        raise AssertionError("секрет нельзя читать через input(): он остаётся в эхо и в истории")
+
+    saved: list[tuple[str, str]] = []
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr("chernysh.__main__.getpass.getpass", fake_getpass)
+    monkey.setattr(
+        "chernysh.__main__.set_secret", lambda name, value: saved.append((name, value)) or True
+    )
+    monkey.setattr("builtins.input", no_input)
+    try:
+        # Act
+        result = runner.invoke(app, ["config", "set-key"])
+    finally:
+        monkey.undo()
+
+    # Assert
+    assert result.exit_code == 0
+    assert prompts == [translator("ru").t("secret.prompt")]
+    assert saved == [("local", SECRET)]
+    assert SECRET not in result.stdout
+
+
+def test_set_key_reports_a_broken_keyring(runner: CliRunner, app_config: Path) -> None:
+    """Секрет не теряется молча: отказ хранилища — отдельная строка (§5)."""
+    # Arrange
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr("chernysh.__main__.getpass.getpass", lambda prompt="": SECRET)
+    monkey.setattr("chernysh.__main__.set_secret", lambda name, value: False)
+    try:
+        # Act
+        failed = runner.invoke(app, ["config", "set-key"])
+    finally:
+        monkey.undo()
+
+    # Assert
+    assert failed.exit_code == EXIT_FAIL
+    assert SECRET not in failed.stdout
+    assert translator("ru").t("secret.not_saved") in failed.stdout

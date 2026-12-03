@@ -81,11 +81,16 @@ class QuietObserver(NullObserver):
 
 
 def make_settings(**speech: Any) -> Settings:
-    """Конfig с одним локальным профилем; речь настраивается аргументами."""
+    """Конфиг с одним локальным профилем; речь настраивается аргументами.
+
+    `loaded_from` выставлен: эти настройки пришёл «из файла», иначе каждый
+    тест получает ещё и подсказку первого запуска (§13 П‑1 1).
+    """
     return Settings(
         provider=cast(Any, {"active": "local"}),
         providers={"local": ProviderProfile(kind="openai", model="m", base_url="http://x/v1")},
         speech=cast(Any, {"source": "tts", **speech}),
+        loaded_from=Path("config.toml"),
     )
 
 
@@ -542,3 +547,62 @@ def test_core_commands_work_without_a_provider(tmp_path: Path, raw: str) -> None
     # Assert: ни одного запроса к модели
     assert provider.requests == []
     assert outcome == (QUIT if raw == "/quit" else None)
+
+
+def test_first_run_without_a_config_hints_out_loud(tmp_path: Path) -> None:
+    """§13 П‑1 1: пустой запуск обязан подсказать и глазом, и ухом."""
+
+    # Arrange: настроечный файл не читался ни разу
+    settings = make_settings().model_copy(update={"loaded_from": None})
+    chat, _provider, out, _reader = make_chat(tmp_path, [], settings=settings, lines=[])
+
+    # Act
+    run(chat.arun())
+
+    # Assert
+    hint = chat.tr.t("chat.no_config")
+    assert hint in out.getvalue()
+    # в журнал уходит озвучиваемая форма (`set-key` → `set key`), поэтому — фрагмент
+    assert "конфигурации нет" in spoken(chat)
+
+
+def test_profile_without_a_secret_names_the_way_to_fix_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Секрет в keyring не виден глазами — подсказка обязана прозвучать (§5)."""
+
+    # Arrange: профиль GigaChat без сохранённого секрета
+    monkeypatch.setattr("chernysh.frontends.cli.get_secret", lambda name, settings: "")
+    settings = Settings(
+        provider=cast(Any, {"active": "gigachat"}),
+        providers={"gigachat": ProviderProfile(kind="gigachat", model="GigaChat-2")},
+        speech=cast(Any, {"source": "tts"}),
+        loaded_from=tmp_path / "config.toml",
+    )
+    chat, _provider, out, _reader = make_chat(tmp_path, [], settings=settings, lines=[])
+
+    # Act
+    run(chat.arun())
+
+    # Assert
+    hint = chat.tr.t("chat.no_secret", name="gigachat")
+    assert hint in out.getvalue()
+    assert "секрет не сохранён" in spoken(chat)
+
+
+def test_local_openai_without_a_key_stays_quiet(tmp_path: Path) -> None:
+    """Локальный сервер без авторизации легален — ныть про секрет не нужно (§5)."""
+
+    # Arrange
+    monkeypatch = pytest.MonkeyPatch()  # ключа в хранилище нет и быть не может
+    monkeypatch.setattr("chernysh.frontends.cli.get_secret", lambda name, settings: "")
+    chat, _provider, out, _reader = make_chat(tmp_path, [], lines=[])
+    try:
+        # Act
+        run(chat.arun())
+    finally:
+        monkeypatch.undo()
+
+    # Assert
+    assert chat.tr.t("chat.no_secret", name="local") not in out.getvalue()
+    assert chat.tr.t("chat.no_config") not in out.getvalue()

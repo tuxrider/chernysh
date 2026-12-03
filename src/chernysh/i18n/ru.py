@@ -96,6 +96,13 @@ MESSAGES: dict[str, str] = {
     "chat.unknown_command": "Команды {name} нет. /help покажет список.",
     "chat.need_name": "После {cmd} нужен параметр — формат покажет /help.",
     "chat.no_profile": "Профиля {name} нет в конфиге. Chernysh config show покажет, какие есть.",
+    "chat.no_config": (
+        "Файла конфигурации нет. Создайте его: chernysh config init, затем chernysh config set-key."
+    ),
+    "chat.no_secret": (
+        "Профиль {name}: секрет не сохранён. Введите chernysh config set-key "
+        "— запрос скрыт от экрана."
+    ),
     "chat.model_now": "Модель: {name}.",
     "chat.provider_now": "Профиль {name}, модель {model}.",
     "chat.no_dialogs": "Пока ни одного диалога.",

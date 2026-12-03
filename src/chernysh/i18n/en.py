@@ -115,6 +115,12 @@ MESSAGES: dict[str, str] = {
     "chat.unknown_command": "There is no command {name}. /help lists them.",
     "chat.need_name": "{cmd} needs an argument — /help shows the format.",
     "chat.no_profile": "No profile named {name}. Chernysh config show lists them.",
+    "chat.no_config": (
+        "No config file yet. Run chernysh config init, then chernysh config set-key."
+    ),
+    "chat.no_secret": (
+        "Profile {name}: no secret stored. Run chernysh config set-key — the prompt stays hidden."
+    ),
     "chat.model_now": "Model: {name}.",
     "chat.provider_now": "Profile {name}, model {model}.",
     "chat.no_dialogs": "No dialogs yet.",
@@ -132,7 +138,7 @@ MESSAGES: dict[str, str] = {
     ),
     "chat.need_speech_mode": "Pick a speech mode: on, off, answer, trace or sr.",
     "chat.verbosity_now": "Speech detail: {mode}.",
-    "chat.need_verbosity": "Pick a level: brief, normal or full.",
+    "chat.need_verbosity": "Pick a level: brief, normal or detailed.",
     "chat.need_key": "/key wants a key, for example /key F7.",
     "chat.unknown_key": "Key {key} is not in the map. /help shows what is.",
     "chat.status_provider": "Profile {name}, model {model}.",

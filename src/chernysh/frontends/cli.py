@@ -39,6 +39,7 @@ from ..config import (
     Settings,
     data_db_path,
     data_dir,
+    get_secret,
     load_settings,
     speech_log_path,
     state_dir,
@@ -356,6 +357,26 @@ class Chat:
                 self.close()
             return EXIT_CANCELLED
 
+    def _setup_hint(self) -> str | None:
+        """Подсказка первого запуска — её обязан слышать тот, кто не видит экран.
+
+        §13 П‑1 шаг 1: «первый запуск без конфига → озвученная подсказка». Строка
+        одна на случай: конфиг не создан, или профиль требует секрет, которого
+        нет. Для локального OpenAI-совместимого сервера пустой ключ легален
+        (§5), поэтому его не трогаем.
+        """
+        if self.settings.loaded_from is None:
+            return self.tr.t("chat.no_config")
+        name = self.settings.active_name()
+        profile = self.settings.providers.get(name)
+        if (
+            profile is not None
+            and profile.kind == "gigachat"
+            and not get_secret(name, self.settings)
+        ):
+            return self.tr.t("chat.no_secret", name=name)
+        return None
+
     async def arun(self) -> int:
         """Асинхронная часть :meth:`run` — одна, чтобы тесты не плодили loop."""
         use_utf8(self.out)
@@ -369,6 +390,9 @@ class Chat:
             )
         )
         code = EXIT_OK
+        hint = self._setup_hint()
+        if hint is not None:
+            self._say(hint)
         try:
             while True:
                 try:

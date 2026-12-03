@@ -19,6 +19,8 @@ dependencies = [
 # Фазы Ф1+ (речь). В Ф0 не используются, но пути зависимости зафиксированы в ТЗ §2.
 tui = ["textual>=0.80"]
 web = ["starlette>=0.40", "uvicorn>=0.30"]
+# SAPI5 — только Windows и только когда NVDA не запущен (ADR-0007).
+speech = ["comtypes>=1.4; sys_platform == 'win32'"]
 
 [project.scripts]
 chernysh = "chernysh.__main__:app"
@@ -84,6 +86,12 @@ strict = true
 warn_unused_ignores = true
 disallow_any_generics = true
 files = ["src/chernysh/core", "src/chernysh/a11y", "src/chernysh/config.py", "src/chernysh/i18n"]
+
+# comtypes ставится extra`ом speech и импортируется лениво: без него бэкенд
+# просто недоступен (ADR-0007), а типов для COM-объектов не существует.
+[[tool.mypy.overrides]]
+module = ["comtypes", "comtypes.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

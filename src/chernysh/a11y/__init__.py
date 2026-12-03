@@ -1,10 +1,48 @@
-"""Канал речи и карта клавиш — фаза Ф1 (ТЗ §8, §9).
+"""Канал речи и карта клавиш — слой доступности (ТЗ §8, §9).
 
-Здесь появятся ``keys.py`` (единый источник карты клавиш), ``announce.py``
-(очередь, приоритеты, barge-in), ``speakable.py`` (нормализация текста для
-речи), ``chunker.py`` и ``backends/{log,sapi,speechd,nvda,player}.py``.
+Слоя без ядра: он ничего не знает про провайдеров и умеет только превращать
+готовый текст и готовые события в очерёдность реплик.
 
-В Ф0 пакет намеренно пуст: озвучка не входит в объём скелета (ТЗ §16), а
-пустой модуль держит путь импорта стабильным и позволяет ``mypy --strict``
-проверять слой с первого коммита.
+* :mod:`~chernysh.a11y.chunker` — поток ``delta`` → предложения (ТЗ §8.1);
+* :mod:`~chernysh.a11y.speakable` — текст → произносимая строка (§8.4–8.6);
+* :mod:`~chernysh.a11y.announce` — очередь, приоритеты, barge-in, панель-источник
+  и маппинг событий шины (§3, §8);
+* :mod:`~chernysh.a11y.backends` — по файлу на канал: NVDA, SAPI5, speechd,
+  плеер (Ф5) и журнал;
+* ``keys.py`` — единая карта клавиш для CLI и GUI (§9); появляется вместе с
+  фронтендами, чтобы не расходиться с ними.
+
+Зависимости слоя: ``types``, ``config``, ``i18n`` — и ничего из ``core``:
+озвучка не должна тянуть сеть и провайдеров (ТЗ §2).
 """
+
+from __future__ import annotations
+
+from chernysh.a11y.announce import (
+    Announcer,
+    EventLike,
+    EventSpeaker,
+    auto_backends,
+    pane_label,
+    pick_backend,
+)
+from chernysh.a11y.backends.base import Backend, BackendUnavailable, Pane, Priority
+from chernysh.a11y.chunker import Chunker, split_sentences
+from chernysh.a11y.speakable import Speakable, speakable
+
+__all__ = [
+    "Announcer",
+    "Backend",
+    "BackendUnavailable",
+    "Chunker",
+    "EventLike",
+    "EventSpeaker",
+    "Pane",
+    "Priority",
+    "Speakable",
+    "auto_backends",
+    "pane_label",
+    "pick_backend",
+    "speakable",
+    "split_sentences",
+]

@@ -1,0 +1,544 @@
+"""Диспетчер речи: очередь, приоритеты, barge-in и панель-источник (ТЗ §8).
+
+Ядро и фронтенды говорят в один метод — :meth:`Announcer.announce`. Он
+нормализует текст через :func:`chernysh.a11y.speakable.speakable`, решает,
+положена реплике очередь (правило 2 — панель-источник, ``speech.source = off``),
+и ставит её по приоритету (правило 1). Бэкенд выбирается один раз при старте
+(:func:`pick_backend`, порядок — таблица §8) и про очередь не знает.
+
+Потока по умолчанию нет: ``speak`` у всех бэкендов неблокирующий, поэтому
+:meth:`announce` кладёт реплику и сразу отдаёт её бэкенду. :meth:`start` нужен
+Web-серверу, где события приходят из цикла asyncio, а говорить надо вне потока
+запроса.
+
+Маппинг событий шины во фразы — :class:`EventSpeaker` (ТЗ §3). Два уточнения к
+таблице §3, оба про модальное подтверждение:
+
+* ``explain`` озвучивается при любом источнике, а не только когда открыта
+  панель «Ход работы»: это ответ на выбор «объясни» в диалоге, и молчание
+  ломает шаг 6 приёмки П-1;
+* ``status`` озвучивается только в состояниях ``connecting``/``cancelled`` —
+  ``generating``/``idle`` меняются на каждый запрос и превратили бы речь в
+  трещотку (§4.2 «не заикаться»).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+from chernysh.a11y.backends.base import (
+    PANE_CYCLE,
+    PANE_KEYS,
+    Backend,
+    BackendUnavailable,
+    Pane,
+    Priority,
+)
+from chernysh.a11y.backends.log import LogBackend
+from chernysh.a11y.backends.nvda import NvdaBackend
+from chernysh.a11y.backends.player import PlayerBackend
+from chernysh.a11y.backends.sapi import SapiBackend
+from chernysh.a11y.backends.speechd import SpeechdBackend
+from chernysh.a11y.speakable import Speakable, Verbosity, speakable
+from chernysh.i18n import Translator, translator
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
+
+#: `low` звучит, только если очередь пуста столько секунд (§8 правило 1)
+LOW_IDLE_S = 0.7
+
+#: максимум реплик в очереди: дальше вытесняется самое позднее неважное
+QUEUE_LIMIT = 64
+
+#: состояния статуса, которые положено произносить (§3, без трещотки)
+SPOKEN_STATUSES = frozenset({"connecting", "cancelled"})
+
+
+@dataclass(frozen=True, slots=True)
+class _Item:
+    """Один элемент очереди речи."""
+
+    text: str
+    priority: Priority
+
+
+@runtime_checkable
+class EventLike(Protocol):
+    """Минимум события для озвучки: тип и поля (:class:`chernysh.core.events.Event`).
+
+    Слой речи не импортирует ``core`` (ТЗ §2), поэтому берёт структуру, а не
+    класс: модели pydantic подходят сюда сами, а тесты собирают событие строкой
+    без тяги к шине и провайдерам.
+    """
+
+    @property
+    def type(self) -> str:
+        """Тип события из таблицы §3."""
+        ...
+
+    @property
+    def payload(self) -> Mapping[str, object]:
+        """Поля события."""
+        ...
+
+
+def auto_backends(*, log_path: Path | None = None, rate: int = 0) -> tuple[Backend, ...]:
+    """Порядок проб по таблице §8: NVDA → SAPI (Windows), speechd → плеер (Linux), журнал."""
+    return (
+        NvdaBackend(),
+        SapiBackend(rate=rate),
+        SpeechdBackend(),
+        PlayerBackend(),
+        LogBackend(log_path),
+    )
+
+
+def pick_backend(
+    *,
+    override: str = "",
+    candidates: Sequence[Backend] | None = None,
+    log_path: Path | None = None,
+    rate: int = 0,
+) -> Backend:
+    """Бэкенд по имени (``speech.backend``) или первый доступный по порядку §8.
+
+    Args:
+        override: значение ``speech.backend``; пусто или ``auto`` — автовыбор.
+        candidates: список проб; по умолчанию :func:`auto_backends`.
+        log_path: куда журналу писать реплики (приёмка П-1 сверяет ``speech.log``
+            с golden-строками §8.2).
+        rate: скорость чтения для SAPI (``speech.rate``).
+
+    Raises:
+        BackendUnavailable: указанный бэкенд не отвечает или его нет в списке.
+    """
+    if candidates is None:
+        candidates = auto_backends(log_path=log_path, rate=rate)
+    wanted = override.strip().lower()
+    if wanted and wanted not in {"auto", "авто"}:
+        for backend in candidates:
+            if backend.name == wanted:
+                if backend.available():
+                    return backend
+                raise BackendUnavailable(f"бэкенд {wanted!r} недоступен")
+        raise BackendUnavailable(f"неизвестный бэкенд {wanted!r}")
+    for backend in candidates:
+        if backend.available():
+            return backend
+    raise BackendUnavailable("нет доступного бэкенда речи")  # pragma: no cover - журнал жив всегда
+
+
+class Announcer:
+    """Очередь речи поверх одного бэкенда (ТЗ §8 правила 1–3)."""
+
+    def __init__(
+        self,
+        backend: Backend,
+        *,
+        tr: Translator | None = None,
+        verbosity: Verbosity = "normal",
+        enabled: bool = True,
+        source: Pane = "dialog",
+        clock: Callable[[], float] = time.monotonic,
+        low_idle_s: float = LOW_IDLE_S,
+        queue_limit: int = QUEUE_LIMIT,
+        fallback: Backend | None = None,
+        auto_drain: bool = True,
+    ) -> None:
+        """Собрать очередь поверх ``backend``.
+
+        Args:
+            backend: чем говорить (обычно :func:`pick_backend`).
+            tr: локаль нормализации текста; по умолчанию :data:`i18n.DEFAULT_LOCALE`.
+            verbosity: подробности про латиницу и пути (``F8``, ТЗ §8.5).
+            enabled: ``speech.source`` != off.
+            source: панель-источник озвучки (``F7``).
+            clock: часы для правила 700 мс — в тестах подменяются.
+            low_idle_s: сколько очередь должна простоять пустой ради `low`.
+            queue_limit: длинна очереди; дальше вытесняется старое.
+            fallback: куда падать, если бэкенд отмолчится (по умолчанию — журнал).
+            auto_drain: произносить сразу; ``False`` — копить и ждать :meth:`drain`.
+        """
+        self._backend = backend
+        self._tr = tr if tr is not None else translator()
+        self._verbosity = verbosity
+        self._enabled = enabled
+        self._source: Pane = source
+        self._clock = clock
+        self._low_idle_s = low_idle_s
+        self._queue_limit = max(1, queue_limit)
+        self._auto_drain = auto_drain
+        self._fallback = fallback
+        self._queue: deque[_Item] = deque()
+        self._last: Speakable | None = None
+        self._speaking = ""
+        self._idle_since = clock()
+        self._dropped = 0
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    # --- состояние ---------------------------------------------------------
+
+    @property
+    def backend(self) -> Backend:
+        return self._backend
+
+    @property
+    def translator(self) -> Translator:
+        return self._tr
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def source(self) -> Pane:
+        """Панель-источник озвучки (``F7``)."""
+        return self._source
+
+    @property
+    def pending(self) -> int:
+        """Сколько реплик ждут очереди."""
+        return len(self._queue)
+
+    @property
+    def speaking(self) -> str:
+        """Текст, отданный бэкенду последним (нужен для «повтори», ``F2``)."""
+        return self._speaking
+
+    @property
+    def dropped(self) -> int:
+        """Сколько реплик отброшено правилами — диагноз для тестов и логов."""
+        return self._dropped
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Выключить речь совсем (``Ctrl`` переключатель, ``speech.source = off``)."""
+        self._enabled = enabled
+        if not enabled:
+            self.cancel()
+
+    def set_source(self, source: Pane) -> None:
+        """Задать панель-источник; события других панелей в речь не попадают (§8)."""
+        self._source = source
+
+    def cycle_source(self) -> Pane:
+        """``F7``: диалог → ход работы → ответ → диалог."""
+        index = PANE_CYCLE.index(self._source)
+        self._source = PANE_CYCLE[(index + 1) % len(PANE_CYCLE)]
+        return self._source
+
+    # --- речь --------------------------------------------------------------
+
+    def announce(
+        self,
+        text: str,
+        *,
+        priority: Priority = "normal",
+        pane: Pane | None = None,
+    ) -> bool:
+        """Поставить реплику в очередь; ``False`` — если правила её не пустили.
+
+        Args:
+            text: что сказать (можно с разметкой — нормализует :func:`speakable`).
+            priority: ``urgent`` прерывает, ``normal`` встает в очередь,
+                ``low`` доживает только до пустого хода (§8 правило 1).
+            pane: панель-владелица реплики; ``None`` — вне панелей (ошибки,
+                подтверждения, итог), такое звучит при любом источнике.
+
+        Returns:
+            Ушла ли реплика в очередь.
+        """
+        if not self._enabled:
+            return False
+        if pane is not None and pane != self._source:
+            self._dropped += 1
+            return False
+        spoken = speakable(text, tr=self._tr, verbosity=self._verbosity)
+        if spoken.is_empty:
+            return False
+        self._last = spoken
+        if priority == "low" and (self._queue or not self._idle_for(self._low_idle_s)):
+            self._dropped += 1
+            return False
+        self._enqueue(spoken.text, priority)
+        if self._auto_drain and self._thread is None:
+            self.drain()
+        return True
+
+    def pump(self) -> str | None:
+        """Отдать бэкенду одну реплику; ``None`` — если говорить нечего."""
+        with self._lock:
+            if not self._queue:
+                self._idle_since = self._clock()
+                return None
+            item = self._queue.popleft()
+            if item.priority == "low" and not self._idle_for(self._low_idle_s):
+                self._dropped += 1
+                return None
+            self._speak(item.text, item.priority)
+            return item.text
+
+    def drain(self) -> int:
+        """Прокачать очередь до пустого хода; вернуть число произнесённых реплик."""
+        spoken = 0
+        while self.pump() is not None:
+            spoken += 1
+        return spoken
+
+    def cancel(self) -> int:
+        """``Esc``: молчать — очередь в мусор, текущая реплика сброшена (§8 правило 3)."""
+        with self._lock:
+            dropped = len(self._queue)
+            self._queue.clear()
+            self._dropped += dropped
+            self._idle_since = self._clock()
+        self._backend.cancel()
+        return dropped
+
+    def repeat(self) -> bool:
+        """``F2``/«повтори»: ещё раз произнести последнюю реплику."""
+        if not self._enabled or not self._speaking:
+            return False
+        self._speak(self._speaking, "normal")
+        return True
+
+    def repeat_block(self) -> bool:
+        """``F9`` «сказать полностью»: прочесть последнюю пропущенную вставку целиком."""
+        if not self._enabled or self._last is None:
+            return False
+        for block in reversed(self._last.blocks):
+            self._speak(block.text, "normal")
+            return True
+        return False
+
+    # --- поток -------------------------------------------------------------
+
+    def start(self, *, poll_s: float = 0.05) -> None:
+        """Гонять очередь в фоне: речь не должна ждать HTTP-запроса или вывода."""
+        if self._thread is not None or not self._enabled:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, args=(poll_s,), daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Остановить фон и закрыть бэкенд (завершение приложения)."""
+        thread = self._thread
+        self._thread = None
+        if thread is not None:
+            self._stop.set()
+            thread.join(timeout=2.0)
+
+    def close(self) -> None:
+        """Закрыть бэкенд (и журнал, и COM, и соединение speechd — что установлено)."""
+        self._backend.close()
+
+    def _loop(self, poll_s: float) -> None:
+        while not self._stop.wait(poll_s):
+            self.drain()
+
+    def _enqueue(self, text: str, priority: Priority) -> None:
+        """Поставить реплику: `urgent` — в голову, переполнение — выбросить старое."""
+        with self._lock:
+            if priority == "urgent":
+                self._queue.appendleft(_Item(text, priority))
+                return
+            if len(self._queue) >= self._queue_limit:
+                self._evict()
+            self._queue.append(_Item(text, priority))
+
+    def _evict(self) -> None:
+        """Очередь полна: жертвуем самой старой неважной репликой — свежая важнее."""
+        for index, item in enumerate(self._queue):
+            if item.priority != "urgent":
+                del self._queue[index]
+                self._dropped += 1
+                return
+
+    def _speak(self, text: str, priority: Priority) -> None:
+        """Отдать реплику бэкенду; отказ — падение на журнал, речь не должна ронять app."""
+        if priority == "urgent":
+            self._backend.cancel()
+        try:
+            self._backend.speak(text, interrupt=priority == "urgent")
+        except BackendUnavailable:
+            self._backend = self._dead_backend_fallback()
+            self._backend.speak(text, interrupt=priority == "urgent")
+        self._speaking = text
+
+    def _dead_backend_fallback(self) -> Backend:
+        if self._fallback is None:
+            self._fallback = LogBackend()
+        return self._fallback
+
+    def _idle_for(self, seconds: float) -> bool:
+        return (self._clock() - self._idle_since) >= seconds
+
+
+class EventSpeaker:
+    """Событие шины → реплика (ТЗ §3): приоритет и панель берутся из таблицы.
+
+    Фразы берутся из каталога i18n: ядро кладёт в ``payload`` числа и коды, а
+    как это произносится по-русски и по-английски — решает локаль (§17.5).
+    """
+
+    def __init__(self, announcer: Announcer, *, tr: Translator | None = None) -> None:
+        self._ann = announcer
+        self._tr = tr if tr is not None else announcer.translator
+
+    def submit(self, event: EventLike) -> str | None:
+        """Озвучить событие; вернуть фразу, если она отправлена в очередь."""
+        phrase = self._phrase(event)
+        if phrase is None:
+            return None
+        text, priority, pane = phrase
+        self._ann.announce(text, priority=priority, pane=pane)
+        return text
+
+    def __call__(self, event: EventLike) -> str | None:
+        return self.submit(event)
+
+    async def consume(self, queue: asyncio.Queue[EventLike]) -> None:
+        """Озвучивать подписку шины, пока задачу не отменят (нужен Web-серверу, Ф3).
+
+        Реплики идут в поток :class:`Announcer`, поэтому цикл не встаёт на время
+        произнесения: ``await`` освобождает поток до следующего события.
+        """
+        while True:
+            self.submit(await queue.get())
+
+    def _phrase(self, event: EventLike) -> tuple[str, Priority, Pane | None] | None:
+        payload = event.payload
+        match event.type:
+            case "sentence":
+                return str(payload.get("text", "")), "normal", "answer"
+            case "done":
+                return self._done(payload), "normal", None
+            case "error":
+                return self._error(payload), "urgent", None
+            case "approval_request":
+                return self._approval(payload), "urgent", None
+            case "explain":
+                text = str(payload.get("text", ""))
+                phrase = _p(self._tr, "speech.explain", {"text": text}, fallback=text)
+                return phrase, "normal", None
+            case "tool_call":
+                return self._tool(payload), "low", "trace"
+            case "status":
+                return self._status(str(payload.get("state", "")))
+        # delta, reasoning, tool_result, approval_result, usage — в речь не идут (§3)
+        return None
+
+    def _done(self, payload: Mapping[str, object]) -> str:
+        count = self._tr.num(_num(payload.get("sentences")), capitalize=True)
+        return self._tr.t("speech.done", count=count)
+
+    def _approval(self, payload: Mapping[str, object]) -> str:
+        return self._tr.t(
+            "speech.approval",
+            title=str(payload.get("title", "")),
+            detail=str(payload.get("detail", "")),
+        )
+
+    def _error(self, payload: Mapping[str, object]) -> str:
+        """Готовую фразу ошибки формирует ядро (§3) — фронтенд её не сочиняет."""
+        spoken = payload.get("spoken")
+        if isinstance(spoken, str) and spoken:
+            return spoken
+        code = str(payload.get("code", "internal"))
+        retry = payload.get("retry_in")
+        return self._tr.t(
+            f"error.{code}.spoken",
+            n=_num(retry),
+            total=3,
+        )
+
+    def _tool(self, payload: Mapping[str, object]) -> str:
+        """Действие из ``tool_call``: «Шаг 2. Читаю файл README.md.» (§8.2).
+
+        Без номера шага (``step`` = 0 — так кладет ядро до Ф2) фраза короче:
+        «Читаю файл README.md.» — «Шаг 0.» звучало бы как ошибка.
+        """
+        name = str(payload.get("name", ""))
+        params = _params(payload.get("args"))
+        action = _p(self._tr, f"tool.{name}", params) or _p(
+            self._tr, "tool.other", {"name": name}, fallback=name
+        )
+        step = _num(payload.get("step"))
+        if step <= 0:
+            return action
+        return self._tr.t("speech.tool_step", step=step, action=action)
+
+    def _status(self, state: str) -> tuple[str, Priority, Pane | None] | None:
+        """Статус озвучивается только в двух состояниях — см. docstring модуля."""
+        if state not in SPOKEN_STATUSES:
+            return None
+        if state == "cancelled":
+            return self._tr.t("speech.cancelled"), "normal", None
+        return _p(self._tr, "status.connecting", fallback=""), "low", None
+
+
+def pane_label(pane: Pane, tr: Translator | None = None) -> str:
+    """Название панели для сводки (``F7``/``F8``) — из каталога локалей."""
+    return (tr if tr is not None else translator()).t(PANE_KEYS[pane])
+
+
+def _p(
+    tr: Translator,
+    key: str,
+    params: Mapping[str, object] | None = None,
+    *,
+    fallback: str = "",
+) -> str:
+    """Фраза по ключу; неизвестный ключ не производит мусор вроде ``tool.foo``.
+
+    Подстановки идут словарём, а не ``**kwargs``: аргумент инструмента может
+    называться ``fallback`` и перехватить служебный параметр.
+    """
+    phrase = tr.phrase(key, **(dict(params) if params else {}))
+    if "{" in phrase:  # не хватило аргумента — озвучивать скобки бессмысленно
+        return fallback
+    return phrase or fallback
+
+
+def _num(raw: object) -> int:
+    """Число из payload: ядро кладёт int, конфиг и JSON могут дать строку."""
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return raw
+    try:
+        return int(str(raw))
+    except ValueError:
+        return 0
+
+
+def _params(raw: object) -> dict[str, object]:
+    """Аргументы инструмента как подстановки в фразу: строки и числа, не схемы."""
+    params: dict[str, object] = {}
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            if isinstance(key, str) and isinstance(value, str | int):
+                params[key] = value
+    return params
+
+
+__all__ = [
+    "LOW_IDLE_S",
+    "QUEUE_LIMIT",
+    "SPOKEN_STATUSES",
+    "Announcer",
+    "EventLike",
+    "EventSpeaker",
+    "auto_backends",
+    "pane_label",
+    "pick_backend",
+]

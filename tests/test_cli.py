@@ -181,8 +181,20 @@ def test_doctor_covers_required_checks(runner: CliRunner, app_config: Path) -> N
         "Доступность адреса:",
         "Речь:",
         "История:",
+        "Кэш пробы:",
     ):
         assert any(line.startswith(label) for line in result.stdout.splitlines()), label
+
+
+def test_doctor_says_the_probe_cache_is_empty(runner: CliRunner, app_config: Path) -> None:
+    """§4.4: пока пробы не было, доктор это говорит, а не молчит."""
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert
+    line = next(row for row in result.stdout.splitlines() if row.startswith("Кэш пробы:"))
+    assert "capabilities:" in line
+    assert "проба ещё не выполнялась" in line
 
 
 def test_doctor_says_the_screen_reader_speaks_by_default(

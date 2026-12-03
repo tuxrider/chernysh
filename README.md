@@ -35,6 +35,21 @@ uv run chernysh ask --provider local "Привет"       # любой OpenAI-с
 Клавиши `F1`–`F9` — в [docs/keys.md](docs/keys.md), речь — в
 [docs/speech.md](docs/speech.md).
 
+## Где что лежит
+
+Данные — в `data_dir()`: на Windows `%LOCALAPPDATA%\chernysh`, на Linux
+`~/.local/share/chernysh` (или `XDG_DATA_HOME`); история ввода — в `state_dir()`;
+конфиг — в `config_path()` либо там, где стоит `CHERNYSH_CONFIG`.
+
+| Файл | Что в нём | В git? |
+|---|---|---|
+| `data.db` | история диалогов (ТЗ §6.3) и кэш пробы возможностей (§4.4, сутки) | нет |
+| `speech.log` | журнал речи — то, что ушло в озвучку (нужно для приёмки П‑1) | нет |
+
+`chernysh doctor` показывает оба пути и состояние истории; `--probe` принудительно
+повторяет пробу и обновляет кэш в `data.db`, поэтому следующий запуск не тратит
+запросы на профиль.
+
 ## Разработка
 
 ```sh

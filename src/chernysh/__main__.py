@@ -16,6 +16,7 @@ import getpass
 import platform
 import sqlite3
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,7 +43,14 @@ from .config import (
     speech_log_path,
     verify_paths_writable,
 )
-from .core.capabilities import CapabilitiesCache, ProbeResult, SettingCache, probe
+from .core.capabilities import (
+    PROBE_TTL_S,
+    CapabilitiesCache,
+    ProbeResult,
+    SettingCache,
+    cache_key,
+    probe,
+)
 from .core.events import spoken_for
 from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
@@ -223,8 +231,28 @@ async def _doctor(
     rows.append(Row(tr.t("doctor.model"), profile.model or tr.t("common.unknown")))
     rows.append(Row(tr.t("doctor.base_url"), _base_url(profile)))
     rows.extend(await _connection_rows(registry, name, profile, tr, do_probe))
+    rows.append(_cap_cache_row(registry, name, profile, tr))
     await registry.aclose()
     return rows
+
+
+def _cap_cache_row(
+    registry: ProviderRegistry, name: str, profile: ProviderProfile, tr: Translator
+) -> Row:
+    """Возраст записи пробы — именно её читает `registry.get` при запуске (§4.4).
+
+    Строка не бывает красной: просроченный кэш означает «проба при первом
+    запросе», а не поломку.
+    """
+    key = cache_key(name, profile.model)
+    entry = registry.cache.get(key)
+    if entry is None:
+        return Row(tr.t("doctor.cap_cache"), tr.t("doctor.cap_cache_none", cap=key))
+    now = time.time()
+    hours = max(0, int((now - entry.stored_at) // 3600))
+    if entry.fresh(now, PROBE_TTL_S):
+        return Row(tr.t("doctor.cap_cache"), tr.t("doctor.cap_cache_age", h=hours, cap=key))
+    return Row(tr.t("doctor.cap_cache"), tr.t("doctor.cap_cache_expired", h=hours, cap=key))
 
 
 SPEECH_LABEL_KEYS = {

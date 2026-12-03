@@ -140,6 +140,22 @@ def test_ask_prints_spoken_error_without_traceback(
     assert "Traceback" not in result.stdout
 
 
+def test_stdout_is_asked_for_utf8_before_any_command(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Без UTF-8 в Windows-консоли приёмка П‑1 читает кракозябры, а не речь (§11)."""
+    # Arrange
+    seen: list[object] = []
+    monkeypatch.setattr("chernysh.frontends.cli.use_utf8", seen.append)
+
+    # Act
+    runner.invoke(app, ["version"])
+
+    # Assert: запрос уходит и в stdout, и в stderr — до тела команды
+    assert len(seen) == 2
+    assert seen[0] is not seen[1]
+
+
 def test_doctor_reports_unreachable_local_server(runner: CliRunner, app_config: Path) -> None:
     # Act
     result = runner.invoke(app, ["doctor"])

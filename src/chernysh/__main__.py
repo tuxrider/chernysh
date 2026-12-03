@@ -57,6 +57,21 @@ app = typer.Typer(
 config_cmd = typer.Typer(no_args_is_help=True, help="Конфигурация и секреты (ТЗ §5).")
 app.add_typer(config_cmd, name="config")
 
+
+@app.callback()
+def _utf8_output() -> None:
+    """Просить UTF-8 у консоли до любой команды (ТЗ §11).
+
+    `chat` и `ask` делают это внутри `Chat`, а `doctor`, `config` и `version`
+    печатают напрямую: в Windows-консоли кириллица иначе уходит в кодовой
+    странице OEM, и скринридер читает кракозябры вместо человеческого текста.
+    """
+    from .frontends.cli import use_utf8  # локально: ради doctor не тянуть фроненд
+
+    use_utf8(sys.stdout)
+    use_utf8(sys.stderr)
+
+
 EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_CANCELLED = 130

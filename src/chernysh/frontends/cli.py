@@ -49,7 +49,7 @@ from ..core.export import filename as export_name
 from ..core.export import render as render_export
 from ..core.provider import ProviderError
 from ..core.registry import ProviderRegistry
-from ..core.session import Sessions
+from ..core.session import Sessions, in_thread
 from ..i18n import Translator, translator
 
 #: как часто опрашивать наблюдателя за ``Esc`` — заметно для глаза, не греет CPU
@@ -352,7 +352,8 @@ class Chat:
         """Асинхронная часть :meth:`run` — одна, чтобы тесты не плодили loop."""
         use_utf8(self.out)
         self._open_history()
-        self._print(
+        # §13 П‑1 шаг 1: подсказка первого запуска не только видима, но и слышна
+        self._say(
             self.tr.t(
                 "chat.hello",
                 name=self.settings.provider.active,
@@ -424,6 +425,7 @@ class Chat:
 
     async def _turn(self, text: str, *, explain: bool = False) -> str | None:
         """Спросить модель, печатая предложения по мере их появления."""
+        dialog = await in_thread(self._dialog)
         queue = self.agent.bus.subscribe()
         ears = self.agent.bus.subscribe() if self._speaker is not None else None
         printer = asyncio.create_task(self._print_stream(queue))
@@ -434,9 +436,7 @@ class Chat:
         observer.start()
         ask: Callable[[str, str], Awaitable[object]] = self.agent.ask
         explain_turn: Callable[[str], Awaitable[object]] = self.agent.explain
-        task = asyncio.create_task(
-            explain_turn(self._dialog()) if explain else ask(self._dialog(), text)
-        )
+        task = asyncio.create_task(explain_turn(dialog) if explain else ask(dialog, text))
         self._running = task
         outcome: str | None = None
         try:
@@ -516,19 +516,19 @@ class Chat:
             case Action.HELP:
                 self._print(*help_lines("cli", self.tr))
             case Action.NEW_DIALOG:
-                self._session = self.sessions.create(model=self._model())
+                self._session = await in_thread(self.sessions.create, model=self._model())
                 self._answer = ""
                 self._say(self.tr.t("cli.new_dialog"))
             case Action.SESSIONS:
                 return await self._sessions(args)
             case Action.PROVIDERS:
-                self._pick(command.name, args)
+                await in_thread(self._pick, command.name, args)
             case Action.STOP:
                 self._stop()
             case Action.REPEAT:
                 self._repeat()
             case Action.SAVE:
-                self._save(args)
+                await in_thread(self._save, args)
             case Action.SPEECH_SOURCE:
                 self._speech(args)
             case Action.VERBOSITY:
@@ -536,7 +536,7 @@ class Chat:
             case Action.EXPLAIN:
                 return await self._turn(self.tr.t("agent.explain"), explain=True)
             case Action.STATUS:
-                self._print(*self.status_lines())
+                self._print(*await in_thread(self.status_lines))
             case Action.SHOW_KEY:
                 self._key(args)
             case Action.QUIT:
@@ -547,8 +547,8 @@ class Chat:
     async def _sessions(self, args: tuple[str, ...]) -> str | None:
         """/sessions — список, /open N — переключиться."""
         if args:
-            return self._open(args[0])
-        rows = self.sessions.dialogs(limit=20)
+            return await in_thread(self._open, args[0])
+        rows = await in_thread(self.sessions.dialogs, limit=20)
         if not rows:
             self._say(self.tr.t("chat.no_dialogs"))
             return None

@@ -39,7 +39,7 @@ from .provider import (
     Usage,
 )
 from .registry import ProviderRegistry
-from .session import CONTEXT_MESSAGES, KIND_CANCELLED, Sessions
+from .session import CONTEXT_MESSAGES, KIND_CANCELLED, Sessions, in_thread
 
 #: потолок токенов в запросе; ТЗ (§6.1) задаёт число сообщений, а не токены,
 #: поэтому это настройка харнеса, а не требование
@@ -143,8 +143,8 @@ class Agent:
             ProviderError: если провайдер ответил ошибкой (событие ``error``
                 уже в шине, фронтенд только печатает ``spoken``).
         """
-        self._ensure(session_id, title=text)
-        self.sessions.append(session_id, "user", text)
+        await in_thread(self._ensure, session_id, title=text)
+        await in_thread(self.sessions.append, session_id, "user", text)
         return await self._run(session_id)
 
     async def explain(self, session_id: str) -> Turn:
@@ -196,9 +196,9 @@ class Agent:
         profile = self.registry.profile()
         model = profile.model
         client = self.registry.get()
-        system = self.system_prompt(session_id)
-        self.sessions.set_system_prompt(session_id, system)
-        self.sessions.set_model(session_id, model)
+        system = await in_thread(self.system_prompt, session_id)
+        await in_thread(self.sessions.set_system_prompt, session_id, system)
+        await in_thread(self.sessions.set_model, session_id, model)
         projector = StreamProjector(
             self.bus, session_id=session_id, tr=self.tr, model=model, splitter=self.splitter
         )
@@ -208,7 +208,7 @@ class Agent:
         try:
             while True:
                 turn.steps += 1
-                rows = self.messages(session_id, system, tail=tail)
+                rows = await in_thread(self.messages, session_id, system, tail=tail)
                 rows = await self._trim(rows, client, budget=self.context_tokens)
                 self._tools = []
                 self._usage = None
@@ -235,24 +235,24 @@ class Agent:
                 turn.finish_reason = "error"
                 break
         except asyncio.CancelledError:
-            turn = self._save(session_id, projector, turn, cancelled=True)
+            turn = await in_thread(self._save, session_id, projector, turn, cancelled=True)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(self._stopped(projector))
-            self._record(session_id, mark)
+            await in_thread(self._record, session_id, mark)
             raise
         except KeyboardInterrupt:
             # §6.1: Ctrl+C — тот же исход, что и Escape: черновик с пометкой
-            turn = self._save(session_id, projector, turn, cancelled=True)
+            turn = await in_thread(self._save, session_id, projector, turn, cancelled=True)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(self._stopped(projector))
-            self._record(session_id, mark)
+            await in_thread(self._record, session_id, mark)
             raise
         except ProviderError as err:
             turn.error = err
             turn.finish_reason = "error"
             await projector.error(err)
             await projector.done("error")
-            self._record(session_id, mark)
+            await in_thread(self._record, session_id, mark)
             await projector.status("idle")
             raise
         if turn.steps >= self.max_steps and turn.finish_reason != "error":
@@ -261,10 +261,10 @@ class Agent:
                 ProviderError("server", i18n_key="agent.max_steps", params={"n": self.max_steps})
             )
             await projector.done("error")
-        turn = self._save(session_id, projector, turn, store=store)
+        turn = await in_thread(self._save, session_id, projector, turn, store=store)
         if not store and turn.text:
             await self.bus.emit("explain", session_id, text=turn.text)
-        self._record(session_id, mark)
+        await in_thread(self._record, session_id, mark)
         await projector.status("idle")
         return turn
 

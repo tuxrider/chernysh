@@ -20,7 +20,8 @@
 * ``brief`` — из пути звучит только имя файла: меньше слов, суть та же;
 * ``normal`` — путь по сегментам, идентификаторы словами, читается целиком;
 * ``detailed`` — как ``normal``, плюс заглавные аббревиатуры по буквам
-  («PDF» → «П Д Ф»).
+  («PDF» → «П Д Ф»). Только короткие (до 4 букв): ``README``, ``Dockerfile`` —
+  имена файлов, §8.2 требует произносить их целиком.
 
 Модуль не импортирует ``core`` и ``config`` (правила слоёв ТЗ §2): локаль и
 настройки приходят параметрами, переводчик создаётся в composition root.
@@ -86,7 +87,7 @@ _ABS_PATH = re.compile(r"(?<![\w~:./])[~]?[/\\][^\s\"'<>|?*]+")
 _SEP_SPLIT = re.compile(r"([\\/])")
 _SNAKE = re.compile(r"[A-Za-zА-Яа-я][A-Za-zА-Яа-я0-9]*(?:_[A-Za-zА-Яа-я0-9]+)+")
 _KEBAB = re.compile(r"[A-Za-z]{2,}(?:-[A-Za-z]{2,})+")
-_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,6}(?![A-Za-z])")
+_ACRONYM = re.compile(r"(?<![A-Za-z])[A-Z]{2,4}(?![A-Za-z])")
 _DATE = re.compile(r"(?<![\d.])(\d{1,2})[./](\d{1,2})[./](\d{2,4})(?![\d.])")
 _CYRILLIC = re.compile("[А-Яа-яЁё]")
 _ABBREV_LIST = "|".join(re.escape(k) for k in sorted(ABBREVIATION_KEYS, key=len, reverse=True))
@@ -257,7 +258,8 @@ def read_identifiers(
     Args:
         text: исходный текст.
         tr: переводчик локали (пока не нужен, принят ради единой сигнатуры).
-        verbosity: ``detailed`` читает заглавные аббревиатуры по буквам.
+        verbosity: ``detailed`` читает заглавные аббревиатуры по буквам
+            (не длиннее четырёх: ``README`` остаётся словом, §8.2).
 
     Returns:
         Текст, где ``get_user_name`` произносится как «get user name».

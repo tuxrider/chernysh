@@ -220,6 +220,11 @@ class Announcer:
         """Сколько реплик отброшено правилами — диагноз для тестов и логов."""
         return self._dropped
 
+    @property
+    def verbosity(self) -> Verbosity:
+        """Текущая подробность речи — по ней решают, озвучивать ли шаги (§8.2)."""
+        return self._verbosity
+
     def set_enabled(self, enabled: bool) -> None:
         """Выключить речь совсем (``Ctrl`` переключатель, ``speech.source = off``)."""
         self._enabled = enabled
@@ -444,10 +449,20 @@ class EventSpeaker:
                 phrase = _p(self._tr, "speech.explain", {"text": text}, fallback=text)
                 return phrase, "normal", None
             case "tool_call":
+                # §8.2: шаг инструмента произносится только на «подробно».
+                if self._ann.verbosity != "detailed":
+                    return None
                 return self._tool(payload), "low", "trace"
+            case "approval_result":
+                # §3 относит событие к «Ходу работы», но §8.2 требует golden-фразу
+                # отказа: незрячий обязан услышать, что действие не выполнено.
+                # Согласование двух таблиц зафиксировано в ADR-0010.
+                if str(payload.get("decision", "")) == "no":
+                    return self._tr.t("speech.denied"), "normal", None
+                return None
             case "status":
                 return self._status(str(payload.get("state", "")))
-        # delta, reasoning, tool_result, approval_result, usage — в речь не идут (§3)
+        # delta, reasoning, tool_result, usage — в речь не идут (§3)
         return None
 
     def _done(self, payload: Mapping[str, object]) -> str:
@@ -496,7 +511,9 @@ class EventSpeaker:
             return None
         if state == "cancelled":
             return self._tr.t("speech.cancelled"), "normal", None
-        return _p(self._tr, "status.connecting", fallback=""), "low", None
+        # §8.2 произносит «Отправляю запрос.», а не «Подключаюсь.»: статус-бар
+        # (Ф3) остаётся на status.*, речь — на golden-строке.
+        return self._tr.t("speech.request_sending"), "low", None
 
 
 def pane_label(pane: Pane, tr: Translator | None = None) -> str:

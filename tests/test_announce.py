@@ -399,7 +399,9 @@ def event(__kind: str, /, **payload: Any) -> Event:
             ["Шаг 2. Читаю файл README.md."],
         ),
         ("answer", "status", {"state": "cancelled"}, "Остановлено.", ["Остановлено."]),
-        ("answer", "status", {"state": "connecting"}, "Подключаюсь.", ["Подключаюсь."]),
+        # §3 зовёт строку статус-бара «Подключаюсь.», §8.2 в речь — «Отправляю
+        # запрос.»; для уха берём §8.2 (ADR-0010), подпись панели остаётся своей.
+        ("answer", "status", {"state": "connecting"}, "Отправляю запрос.", ["Отправляю запрос."]),
         (
             "answer",
             "explain",
@@ -444,8 +446,9 @@ def test_event_maps_to_phrase_or_silence(
     phrase: str | None,
     spoken: list[str],
 ) -> None:
-    # Arrange: источник поставлен по панели события, чтобы правило 2 не мешало §3
-    ann, backend, clock = announcer(source=source, auto_drain=True)
+    # Arrange: источник поставлен по панели события, чтобы правило 2 не мешало §3;
+    # verbosity=detailed — иначе шаг инструмента молчит (§8.2, ADR-0010).
+    ann, backend, clock = announcer(source=source, auto_drain=True, verbosity="detailed")
     clock.advance(LOW_IDLE_S)
 
     # Act
@@ -458,7 +461,7 @@ def test_event_maps_to_phrase_or_silence(
 
 def test_tool_without_step_drops_the_number() -> None:
     # Arrange: до Ф2 ядро не знает номера шага — «Шаг 0.» звучало бы поломкой
-    ann, backend, clock = announcer(source="trace", auto_drain=True)
+    ann, backend, clock = announcer(source="trace", auto_drain=True, verbosity="detailed")
     clock.advance(LOW_IDLE_S)
 
     # Act
@@ -471,9 +474,25 @@ def test_tool_without_step_drops_the_number() -> None:
     assert backend.heard == ["Выполняю get weather."]
 
 
+def test_tool_step_needs_detailed_to_be_heard() -> None:
+    """§8.2 «low, только detailed»: на normal шаг не звучит, но событие не теряется."""
+    # Arrange
+    ann, backend, clock = announcer(source="trace", auto_drain=True)
+    clock.advance(LOW_IDLE_S)
+
+    # Act
+    phrase = EventSpeaker(ann).submit(
+        event("tool_call", step=2, name="read_file", args={"path": "README.md"}, call_id="c")
+    )
+
+    # Assert
+    assert phrase is None
+    assert backend.heard == []
+
+
 def test_low_event_is_heard_only_after_idle() -> None:
     # Arrange
-    ann, backend, _ = announcer(source="trace", auto_drain=True)
+    ann, backend, _ = announcer(source="trace", auto_drain=True, verbosity="detailed")
 
     # Act: `tool_call` — низший приоритет, тишины не было
     EventSpeaker(ann).submit(
@@ -532,7 +551,7 @@ def test_core_event_satisfies_the_protocol() -> None:
 
 def test_en_locale_maps_the_same_events() -> None:
     # Arrange: тот же набор событий на другой локали (§14 «набор повторяется на en»)
-    ann, backend, clock = announcer(source="trace", auto_drain=True)
+    ann, backend, clock = announcer(source="trace", auto_drain=True, verbosity="detailed")
     clock.advance(LOW_IDLE_S)
     speaker = EventSpeaker(ann, tr=translator("en"))
 

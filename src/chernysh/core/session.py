@@ -15,6 +15,9 @@
 * **Ретенция** (:data:`MAX_KEPT_MESSAGES`): держим последние N сообщений,
   старое удаляем при записи. Без этого база растёт бесконечно и поиск
   замедляется; чистка идёт в той же транзакции, что запись.
+* **Не из потока событий** (§17 правило 4): асинхронный код зовёт методы через
+  :func:`in_thread` — соединение одно, но SQLite собран сериализованно
+  (:data:`sqlite3.threadsafety` == 3), поэтому поток пула ему не страшен.
 
 Поиск — FTS5 (§6.3). Токенизатор ``unicode61`` хорошо режет слова, но не
 знает русских падежей: запрос «котёнка» не найдёт «котёнком». Поэтому к FTS
@@ -24,13 +27,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -185,6 +190,16 @@ class Hit:
     snippet: str
 
 
+async def in_thread[T](func: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
+    """Вызвать метод :class:`Sessions` вне потока событий (ТЗ §17 правило 4).
+
+    Нужен там, где чат живёт в `asyncio`: запись сообщения между `await` не
+    должна вешать цикл на время диска. В синхронных тестах и `doctor` методы
+    вызываются напрямую — поведение то же, просто без потока.
+    """
+    return await asyncio.to_thread(partial(func, *args, **kwargs))
+
+
 class Sessions:
     """Хранилище диалогов поверх одного файла SQLite (ТЗ §6.3).
 
@@ -218,7 +233,14 @@ class Sessions:
         self._locale = locale
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._kept = max(0, kept)
-        self._conn = sqlite3.connect(str(self._path), timeout=busy_timeout_ms / 1000)
+        self._conn = sqlite3.connect(
+            str(self._path),
+            timeout=busy_timeout_ms / 1000,
+            # вызовы из пула потоков (§17 правило 4): SQLite собран в
+            # сериализованном режиме, `sqlite3.threadsafety` == 3, поэтому одно
+            # соединение на несколько потоков — безопасно.
+            check_same_thread=False,
+        )
         self._conn.row_factory = sqlite3.Row
         self._conn.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
         self._conn.execute("PRAGMA journal_mode=WAL")

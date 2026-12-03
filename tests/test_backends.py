@@ -25,7 +25,7 @@ from chernysh.a11y.backends import (
 )
 from chernysh.a11y.backends import nvda as nvda_mod
 from chernysh.a11y.backends import speechd as speechd_mod
-from chernysh.a11y.backends.base import PANE_CYCLE, PANE_KEYS
+from chernysh.a11y.backends.base import PANE_KEYS, SOURCE_CYCLE
 from chernysh.a11y.backends.sapi import ASYNC
 from chernysh.config import APP_NAME
 
@@ -419,10 +419,10 @@ def test_player_is_a_placeholders_until_f5() -> None:
     backend.close()
 
 
-# --- панель-источник (§9 `F7`) -----------------------------------------------
+# --- источник озвучки (§9 `F7`) ---------------------------------------------
 
 
-def test_pane_cycle_covers_the_three_panels() -> None:
-    # Assert: обход и подписи панелей — один источник для фронта и речи
-    assert PANE_CYCLE == ("dialog", "trace", "answer")
-    assert set(PANE_KEYS) == set(PANE_CYCLE)
+def test_f7_source_cycle_follows_the_spec() -> None:
+    # Assert: обход и подписи — один источник для фронта и речи (§9)
+    assert SOURCE_CYCLE == ("answer", "trace", "off")
+    assert set(PANE_KEYS) == {"dialog", "trace", "answer"}

@@ -18,13 +18,16 @@ from typing import Literal, Protocol, runtime_checkable
 #: срочность реплики (ТЗ §8 правило 1)
 Priority = Literal["urgent", "normal", "low"]
 
-#: панель-источник озвучки (ТЗ §9, клавиша ``F7``)
+#: панель-владелица реплики (ТЗ §10: Диалог / Ход работы / Ответ)
 Pane = Literal["dialog", "trace", "answer"]
 
-#: обход ``F7``: диалог → ход работы → ответ → диалог
-PANE_CYCLE: tuple[Pane, ...] = ("dialog", "trace", "answer")
+#: что отдаёт в речь ``F7`` (ТЗ §9): ответ → ход работы → выкл
+SpeechSource = Literal["answer", "trace", "off"]
 
-#: метки панелей для сводки по ``F7`` — ключи каталога i18n
+#: обход ``F7`` — порядок и состав заданы §9 буквально
+SOURCE_CYCLE: tuple[SpeechSource, ...] = ("answer", "trace", "off")
+
+#: метки панелей для сводки (``Alt+1…4``, ``F6``) — ключи каталога i18n
 PANE_KEYS: dict[Pane, str] = {
     "dialog": "pane.dialog",
     "trace": "pane.trace",
@@ -59,4 +62,12 @@ class Backend(Protocol):
         ...
 
 
-__all__ = ["PANE_CYCLE", "PANE_KEYS", "Backend", "BackendUnavailable", "Pane", "Priority"]
+__all__ = [
+    "PANE_KEYS",
+    "SOURCE_CYCLE",
+    "Backend",
+    "BackendUnavailable",
+    "Pane",
+    "Priority",
+    "SpeechSource",
+]

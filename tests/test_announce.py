@@ -24,7 +24,7 @@ from chernysh.a11y.announce import (
     pane_label,
     pick_backend,
 )
-from chernysh.a11y.backends.base import BackendUnavailable, Pane
+from chernysh.a11y.backends.base import BackendUnavailable, SpeechSource
 from chernysh.a11y.backends.log import LogBackend
 from chernysh.core.events import Event
 from chernysh.i18n import translator
@@ -148,30 +148,44 @@ def test_low_is_dropped_while_queue_is_busy() -> None:
     assert ann.dropped == 1
 
 
-def test_pane_filter_drops_events_of_other_panels() -> None:
-    # Arrange: §8 правило 2 — источник один, остальное молчит
-    ann, backend, _ = announcer(source="dialog")
+def test_source_filter_drops_events_of_other_panels() -> None:
+    # Arrange: §8 правило 2 — источник один, реплики чужой панели молчат
+    ann, backend, _ = announcer(source="trace", auto_drain=True)
 
     # Act
-    spoken_trace = ann.announce("Шаг 1.", pane="trace")
     spoken_answer = ann.announce("Ответ.", pane="answer")
+    spoken_dialog = ann.announce("Вопрос.", pane="dialog")
+    spoken_trace = ann.announce("Шаг 1.", pane="trace")
     spoken_modal = ann.announce("Требуется подтверждение.", priority="urgent")
-    ann.drain()
 
     # Assert
-    assert not spoken_trace and not spoken_answer
-    assert spoken_modal
-    assert backend.heard == ["Требуется подтверждение."]
+    assert not spoken_answer and not spoken_dialog
+    assert spoken_trace and spoken_modal
+    assert backend.heard == ["Шаг 1.", "Требуется подтверждение."]
+    assert ann.dropped == 2
 
 
-def test_f7_cycles_source_panels() -> None:
-    # Arrange
-    ann, _, _ = announcer(source="dialog")
+def test_f7_cycles_answer_trace_off() -> None:
+    # Arrange: порядок переключения задан §9 буквально
+    ann, _, _ = announcer(source="answer")
 
-    # Act / Assert: диалог → ход работы → ответ → диалог (§9)
+    # Act / Assert
     assert ann.cycle_source() == "trace"
+    assert ann.cycle_source() == "off"
     assert ann.cycle_source() == "answer"
-    assert ann.cycle_source() == "dialog"
+
+
+def test_f7_off_mutes_the_whole_queue() -> None:
+    # Arrange: «выкл» — третий шаг F7, молчит даже urgent
+    ann, backend, _ = announcer(source="off", auto_drain=True)
+
+    # Act
+    heard = EventSpeaker(ann).submit(event("error", code="network", spoken="Нет связи."))
+
+    # Assert: фраза по-прежнему сформирована (её печатает CLI), но в речь не ушла
+    assert heard == "Нет связи."
+    assert backend.heard == []
+    assert ann.dropped == 1
 
 
 def test_f7_label_comes_from_catalog() -> None:
@@ -371,7 +385,7 @@ def event(__kind: str, /, **payload: Any) -> Event:
             ["Привет."],
         ),
         (
-            "dialog",
+            "answer",
             "done",
             {"sentences": 5, "elapsed_ms": 1200, "finish_reason": "stop"},
             "Ответ готов. Пять предложений.",
@@ -384,10 +398,10 @@ def event(__kind: str, /, **payload: Any) -> Event:
             "Шаг 2. Читаю файл README.md.",
             ["Шаг 2. Читаю файл README.md."],
         ),
-        ("dialog", "status", {"state": "cancelled"}, "Остановлено.", ["Остановлено."]),
-        ("dialog", "status", {"state": "connecting"}, "Подключаюсь.", ["Подключаюсь."]),
+        ("answer", "status", {"state": "cancelled"}, "Остановлено.", ["Остановлено."]),
+        ("answer", "status", {"state": "connecting"}, "Подключаюсь.", ["Подключаюсь."]),
         (
-            "dialog",
+            "answer",
             "explain",
             {"text": "Я проверил файл."},
             "Поясняю. Я проверил файл.",
@@ -401,30 +415,30 @@ def event(__kind: str, /, **payload: Any) -> Event:
             ["Нет связи с сервером."],
         ),
         (
-            "dialog",
+            "answer",
             "approval_request",
             {"id": "a1", "kind": "write", "title": "Записать src/app.py", "detail": "3 строки"},
             "Требуется подтверждение. Записать src/app.py: 3 строки. Да, нет или объясни.",
             ["Требуется подтверждение. Записать src/app.py: 3 строки. Да, нет или объясни."],
         ),
         (
-            "dialog",
+            "answer",
             "error",
             {"code": "internal", "message": "boom"},
             "Внутренняя ошибка приложения. Повторите позже.",
             ["Внутренняя ошибка приложения. Повторите позже."],
         ),
         # в речь не идут (§3): delta читает чанкер, остальное — панели и счётчики
-        ("dialog", "delta", {"text": "текст"}, None, []),
-        ("dialog", "reasoning", {"text": "думаю", "source": "provider"}, None, []),
-        ("dialog", "tool_result", {"call_id": "c", "ok": True, "summary": "готово"}, None, []),
-        ("dialog", "approval_result", {"id": "a1", "decision": "yes"}, None, []),
-        ("dialog", "usage", {"prompt": 10, "completion": 20, "total": 30}, None, []),
-        ("dialog", "status", {"state": "generating"}, None, []),
+        ("answer", "delta", {"text": "текст"}, None, []),
+        ("answer", "reasoning", {"text": "думаю", "source": "provider"}, None, []),
+        ("answer", "tool_result", {"call_id": "c", "ok": True, "summary": "готово"}, None, []),
+        ("answer", "approval_result", {"id": "a1", "decision": "yes"}, None, []),
+        ("answer", "usage", {"prompt": 10, "completion": 20, "total": 30}, None, []),
+        ("answer", "status", {"state": "generating"}, None, []),
     ],
 )
 def test_event_maps_to_phrase_or_silence(
-    source: Pane,
+    source: SpeechSource,
     kind: str,
     payload: dict[str, Any],
     phrase: str | None,
@@ -502,7 +516,7 @@ def test_approval_offers_three_choices() -> None:
 
 def test_explain_is_heard_after_approval_choice() -> None:
     # Arrange: «объясни» из диалога должно прозвучать при любом источнике (П-1 шаг 6)
-    ann, backend, _ = announcer(source="dialog", auto_drain=True)
+    ann, backend, _ = announcer(source="answer", auto_drain=True)
 
     # Act
     EventSpeaker(ann).submit(event("explain", text="Я сверил две строки."))
@@ -590,8 +604,8 @@ def test_pick_backend_by_name(tmp_path: Path) -> None:
         pick_backend(override="espeak", candidates=candidates)
 
 
-@pytest.mark.parametrize("source", ["dialog", "trace", "answer"])
-def test_modal_events_are_heard_under_every_source(source: Pane) -> None:
+@pytest.mark.parametrize("source", ["answer", "trace"])
+def test_modal_events_are_heard_under_every_source(source: SpeechSource) -> None:
     # Arrange
     ann, backend, _ = announcer(source=source, auto_drain=True)
 

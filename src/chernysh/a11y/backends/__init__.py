@@ -12,7 +12,15 @@
 
 from __future__ import annotations
 
-from .base import PANE_CYCLE, PANE_KEYS, Backend, BackendUnavailable, Pane, Priority
+from .base import (
+    PANE_KEYS,
+    SOURCE_CYCLE,
+    Backend,
+    BackendUnavailable,
+    Pane,
+    Priority,
+    SpeechSource,
+)
 from .log import LogBackend
 from .nvda import NvdaBackend
 from .player import PlayerBackend
@@ -20,8 +28,8 @@ from .sapi import SapiBackend
 from .speechd import SpeechdBackend
 
 __all__ = [
-    "PANE_CYCLE",
     "PANE_KEYS",
+    "SOURCE_CYCLE",
     "Backend",
     "BackendUnavailable",
     "LogBackend",
@@ -30,5 +38,6 @@ __all__ = [
     "PlayerBackend",
     "Priority",
     "SapiBackend",
+    "SpeechSource",
     "SpeechdBackend",
 ]

@@ -2,9 +2,9 @@
 
 Ядро и фронтенды говорят в один метод — :meth:`Announcer.announce`. Он
 нормализует текст через :func:`chernysh.a11y.speakable.speakable`, решает,
-положена реплике очередь (правило 2 — панель-источник, ``speech.source = off``),
-и ставит её по приоритету (правило 1). Бэкенд выбирается один раз при старте
-(:func:`pick_backend`, порядок — таблица §8) и про очередь не знает.
+положена реплике очередь (правило 2 — панель-источник из ``F7``, «выкл» глушит
+всё), и ставит её по приоритету (правило 1). Бэкенд выбирается один раз при
+старте (:func:`pick_backend`, порядок — таблица §8) и про очередь не знает.
 
 Потока по умолчанию нет: ``speak`` у всех бэкендов неблокирующий, поэтому
 :meth:`announce` кладёт реплику и сразу отдаёт её бэкенду. :meth:`start` нужен
@@ -32,12 +32,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from chernysh.a11y.backends.base import (
-    PANE_CYCLE,
     PANE_KEYS,
+    SOURCE_CYCLE,
     Backend,
     BackendUnavailable,
     Pane,
     Priority,
+    SpeechSource,
 )
 from chernysh.a11y.backends.log import LogBackend
 from chernysh.a11y.backends.nvda import NvdaBackend
@@ -145,7 +146,7 @@ class Announcer:
         tr: Translator | None = None,
         verbosity: Verbosity = "normal",
         enabled: bool = True,
-        source: Pane = "dialog",
+        source: SpeechSource = "answer",
         clock: Callable[[], float] = time.monotonic,
         low_idle_s: float = LOW_IDLE_S,
         queue_limit: int = QUEUE_LIMIT,
@@ -159,7 +160,7 @@ class Announcer:
             tr: локаль нормализации текста; по умолчанию :data:`i18n.DEFAULT_LOCALE`.
             verbosity: подробности про латиницу и пути (``F8``, ТЗ §8.5).
             enabled: ``speech.source`` != off.
-            source: панель-источник озвучки (``F7``).
+            source: источник озвучки (``F7``): ответ, ход работы или выкл.
             clock: часы для правила 700 мс — в тестах подменяются.
             low_idle_s: сколько очередь должна простоять пустой ради `low`.
             queue_limit: длинна очереди; дальше вытесняется старое.
@@ -170,7 +171,7 @@ class Announcer:
         self._tr = tr if tr is not None else translator()
         self._verbosity = verbosity
         self._enabled = enabled
-        self._source: Pane = source
+        self._source: SpeechSource = source
         self._clock = clock
         self._low_idle_s = low_idle_s
         self._queue_limit = max(1, queue_limit)
@@ -200,8 +201,8 @@ class Announcer:
         return self._enabled
 
     @property
-    def source(self) -> Pane:
-        """Панель-источник озвучки (``F7``)."""
+    def source(self) -> SpeechSource:
+        """Текущий источник озвучки — шаг обхода ``F7`` (ТЗ §9)."""
         return self._source
 
     @property
@@ -225,14 +226,18 @@ class Announcer:
         if not enabled:
             self.cancel()
 
-    def set_source(self, source: Pane) -> None:
-        """Задать панель-источник; события других панелей в речь не попадают (§8)."""
+    def set_source(self, source: SpeechSource) -> None:
+        """Задать источник озвучки; «выкл» глушит очередь (§9, `/speak off`)."""
         self._source = source
+        if source == "off":
+            self.cancel()
 
-    def cycle_source(self) -> Pane:
-        """``F7``: диалог → ход работы → ответ → диалог."""
-        index = PANE_CYCLE.index(self._source)
-        self._source = PANE_CYCLE[(index + 1) % len(PANE_CYCLE)]
+    def cycle_source(self) -> SpeechSource:
+        """``F7``: ответ → ход работы → выкл → ответ (порядок §9)."""
+        index = SOURCE_CYCLE.index(self._source)
+        self._source = SOURCE_CYCLE[(index + 1) % len(SOURCE_CYCLE)]
+        if self._source == "off":
+            self.cancel()
         return self._source
 
     # --- речь --------------------------------------------------------------
@@ -251,12 +256,16 @@ class Announcer:
             priority: ``urgent`` прерывает, ``normal`` встает в очередь,
                 ``low`` доживает только до пустого хода (§8 правило 1).
             pane: панель-владелица реплики; ``None`` — вне панелей (ошибки,
-                подтверждения, итог), такое звучит при любом источнике.
+                подтверждения, итог), такое звучит при любом источнике, кроме
+                «выкл».
 
         Returns:
             Ушла ли реплика в очередь.
         """
         if not self._enabled:
+            return False
+        if self._source == "off":
+            self._dropped += 1
             return False
         if pane is not None and pane != self._source:
             self._dropped += 1

@@ -458,9 +458,18 @@ def _phase_hint(phase: str, tr: Translator) -> None:
 
 
 @app.command()
-def chat() -> None:
-    """Line-mode диалог — фаза Ф1 (ТЗ §11)."""
-    _phase_hint("chat — фаза Ф1", translator())
+def chat(
+    provider: str = typer.Option("", "--provider", "-p", help="Имя профиля из конфига."),
+    speech: str = typer.Option(
+        "", "--speech", help="on — говорить самому, off — молчать (ТЗ §11)."
+    ),
+) -> None:
+    """Интерактивный line-mode диалог (ТЗ §11): печать по предложениям."""
+    from .frontends.cli import Chat
+
+    settings, _ = _context(provider)
+    wanted = {"on": True, "off": False}.get(speech.strip().lower())
+    raise typer.Exit(Chat.create(settings, speech=wanted).run())
 
 
 @app.command()

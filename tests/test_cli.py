@@ -191,13 +191,28 @@ def test_config_init_writes_template(
     assert "[providers.local]" in target.read_text(encoding="utf-8")
 
 
-def test_phase_commands_exit_cleanly(runner: CliRunner, app_config: Path) -> None:
-    # Act
-    results = [runner.invoke(app, [command]) for command in ("chat", "web", "tui")]
+@pytest.fixture
+def app_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Данные и состояние — во временном каталоге, не в профиле пользователя."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    return tmp_path
 
-    # Assert: команды есть, но честны про фазу (ТЗ §16 порядок фаз)
-    assert [result.exit_code for result in results] == [64, 64, 64]
-    assert all("фаза" in result.stdout for result in results)
+
+def test_chat_runs_and_later_phases_stay_honest(
+    runner: CliRunner, app_config: Path, app_home: Path
+) -> None:
+    # Act: chat молчит (--speech off) и сразу ловит EOF
+    live = runner.invoke(app, ["chat", "--speech", "off"], input="")
+    phases = [runner.invoke(app, [command]) for command in ("web", "tui")]
+
+    # Assert: Ф1 работает, Ф3/Ф4 честно называют свою фазу (ТЗ §16)
+    assert live.exit_code == 0
+    assert "local" in live.stdout and "/help" in live.stdout
+    assert [result.exit_code for result in phases] == [64, 64]
+    assert all("фаза" in result.stdout for result in phases)
+    assert (app_home / "appdata" / "Chernysh" / "data.db").is_file()
 
 
 def test_ask_reads_prompt_from_stdin(

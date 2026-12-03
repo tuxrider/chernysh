@@ -232,6 +232,10 @@ class Announcer:
         if source == "off":
             self.cancel()
 
+    def set_verbosity(self, verbosity: Verbosity) -> None:
+        """Изменить подробности речи (``F8``, ТЗ §8.5) без пересборки очереди."""
+        self._verbosity = verbosity
+
     def cycle_source(self) -> SpeechSource:
         """``F7``: ответ → ход работы → выкл → ответ (порядок §9)."""
         index = SOURCE_CYCLE.index(self._source)

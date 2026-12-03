@@ -99,6 +99,15 @@ class _StubRegistry:
     def get(self, name: str | None = None) -> StubProvider:
         return self._provider
 
+    def select(self, name: str) -> StubProvider:
+        return self._provider
+
+    def forget(self, name: str | None = None) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        await self._provider.aclose()
+
 
 @pytest.fixture
 def sessions(tmp_path: Path) -> Sessions:

@@ -92,6 +92,9 @@ def ask(
     speech: str = typer.Option(
         "", "--speech", help="on — говорить самому, off — молчать (ТЗ §11)."
     ),
+    speech_backend: str = typer.Option(
+        "", "--speech-backend", help="Канал речи: nvda|sapi|speechd|player|log (ТЗ §8, §5)."
+    ),
 ) -> None:
     """Один запрос к активному профилю: ответ в stdout и в истории (ТЗ §6.3, §11)."""
     from .frontends.cli import Chat
@@ -101,7 +104,7 @@ def ask(
         _emit(translator().t("cli.ask_usage"))
         raise typer.Exit(EXIT_FAIL)
     settings, _ = _context(provider)
-    wanted = {"on": True, "off": False}.get(speech.strip().lower())
+    wanted = _speech_choice(settings, speech, speech_backend)
     chat = Chat.create(settings, model=model, speech=wanted, stream=not no_stream)
     raise typer.Exit(chat.one_shot(prompt))
 
@@ -374,13 +377,32 @@ def chat(
     speech: str = typer.Option(
         "", "--speech", help="on — говорить самому, off — молчать (ТЗ §11)."
     ),
+    speech_backend: str = typer.Option(
+        "", "--speech-backend", help="Канал речи: nvda|sapi|speechd|player|log (ТЗ §8, §5)."
+    ),
 ) -> None:
     """Интерактивный line-mode диалог (ТЗ §11): печать по предложениям."""
     from .frontends.cli import Chat
 
     settings, _ = _context(provider)
-    wanted = {"on": True, "off": False}.get(speech.strip().lower())
+    wanted = _speech_choice(settings, speech, speech_backend)
     raise typer.Exit(Chat.create(settings, speech=wanted).run())
+
+
+def _speech_choice(settings: Settings, speech: str, speech_backend: str) -> bool | None:
+    """Свести ``--speech`` и ``--speech-backend`` к флагу речи для ``Chat``.
+
+    Имя канала из таблицы §8 пишется в ``speech.backend`` (ADR-0011) и само по
+    себе значит «говори»: иначе флаг был бы бездействующим при дефолтном
+    ``speech.source = "sr"``. Явный ``--speech off`` всё же побеждает.
+    """
+    wanted = {"on": True, "off": False}.get(speech.strip().lower())
+    backend = speech_backend.strip().lower()
+    if backend:
+        settings.speech.backend = backend
+        if wanted is None:
+            wanted = True
+    return wanted
 
 
 @app.command()

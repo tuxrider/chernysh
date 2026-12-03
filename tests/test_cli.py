@@ -274,3 +274,46 @@ class InterruptedProvider:
 
     async def aclose(self) -> None:
         return None
+
+
+def test_chat_speech_backend_log_writes_speech_log(
+    runner: CliRunner, app_config: Path, local_server: ScriptedServer
+) -> None:
+    # Arrange
+    from chernysh.config import speech_log_path
+
+    # Act: канал назван флагом — значит чат говорит сам, а не отдаёт чтение экрану
+    result = runner.invoke(app, ["chat", "--speech-backend", "log"], input="Привет\n")
+
+    # Assert: П-1 шаг 2 — ответ и на экране, и в журнале речи одними словами
+    assert result.exit_code == 0
+    assert "Привет." in result.stdout
+    spoken = speech_log_path().read_text(encoding="utf-8").splitlines()
+    assert any("Привет." in line for line in spoken)
+    assert not any("secret" in line.lower() for line in spoken)
+
+
+def test_unknown_speech_backend_leaves_chat_working(
+    runner: CliRunner, app_config: Path, local_server: ScriptedServer
+) -> None:
+    from chernysh.config import speech_log_path
+
+    # Act: канала с таким именем нет — чат обязан остаться живым (§17.6)
+    result = runner.invoke(app, ["chat", "--speech-backend", "flute"], input="Привет\n")
+
+    # Assert: ответ напечатан, речь просто отсутствует, без трейсбека
+    assert result.exit_code == 0
+    assert "Привет." in result.stdout
+    assert "Traceback" not in result.stdout
+    assert not speech_log_path().exists()
+
+
+def test_speech_off_beats_named_backend(runner: CliRunner, app_config: Path) -> None:
+    from chernysh.config import speech_log_path
+
+    # Act: явное «молчать» сильнее имени канала
+    result = runner.invoke(app, ["chat", "--speech", "off", "--speech-backend", "log"], input="")
+
+    # Assert
+    assert result.exit_code == 0
+    assert not speech_log_path().exists()

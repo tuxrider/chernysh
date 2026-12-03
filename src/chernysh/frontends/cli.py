@@ -321,7 +321,12 @@ class Chat:
             )
         except BackendUnavailable:
             return None
-        return Announcer(backend, tr=tr, verbosity=conf.speech.verbosity, auto_drain=False)
+        announcer = Announcer(backend, tr=tr, verbosity=conf.speech.verbosity, auto_drain=False)
+        # Очередь гоняет фоновый поток: реплика не имеет права ждать следующего
+        # куска стрима или ввода (§11, §8 правило 3). Поэтому auto_drain=False —
+        # говорит поток, а не цикл вывода.
+        announcer.start()
+        return announcer
 
     # --- цикл ---------------------------------------------------------------
 
@@ -418,6 +423,7 @@ class Chat:
     def close(self) -> None:
         """Закрыть речь и хранилище; повторный вызов безвреден."""
         if self.announcer is not None:
+            self.announcer.stop()
             self.announcer.close()
         self.sessions.close()
 

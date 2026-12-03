@@ -26,7 +26,7 @@ import httpx
 import typer
 
 from . import __version__
-from .a11y.announce import pick_backend
+from .a11y.announce import pick_backend, screen_reader
 from .a11y.backends.base import BackendUnavailable
 from .config import (
     GIGACHAT_API_BASE,
@@ -55,6 +55,7 @@ from .core.events import spoken_for
 from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
 from .core.session import Sessions
+from .frontends.cli import plain
 from .i18n import Translator, translator
 
 app = typer.Typer(
@@ -107,7 +108,7 @@ class Row:
 
 def _emit(text: str) -> None:
     """Единая точка записи в stdout — вывод плоский, без рамок и цвета (§11)."""
-    typer.echo(text)
+    typer.echo(plain(text))
 
 
 def _context(provider: str = "") -> tuple[Settings, Translator]:
@@ -280,7 +281,11 @@ def _speech_row(settings: Settings, tr: Translator) -> Row:
     когда выбран ``tts``, а бэкенд не поднялся (§8).
     """
     if settings.speech.source == "sr":
-        return Row(tr.t("doctor.speech"), tr.t("doctor.speech_sr"))
+        found = screen_reader()
+        if found:
+            label = tr.t(SPEECH_LABEL_KEYS.get(found, "doctor.backend.unknown"), name=found)
+            return Row(tr.t("doctor.speech"), tr.t("doctor.sr_found", label=label))
+        return Row(tr.t("doctor.speech"), tr.t("doctor.sr_none"))
     if settings.speech.source == "off":
         return Row(tr.t("doctor.speech"), tr.t("doctor.speech_off"))
     try:

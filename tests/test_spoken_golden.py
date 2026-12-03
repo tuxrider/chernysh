@@ -181,24 +181,30 @@ def test_spoken_strings_have_no_markdown_junk(locale: str) -> None:
     assert dirty == []
 
 
-@pytest.mark.parametrize(
-    ("key", "in_english"),
-    [
-        ("error.auth.spoken", True),
-        ("cap.degraded.json_schema", False),
-        ("doctor.ca_missing", False),
-    ],
-    ids=["in-en", "ru-only-degrade", "ru-only-doctor"],
-)
-def test_missing_english_string_falls_back_to_russian(key: str, in_english: bool) -> None:
+@pytest.mark.parametrize("key", ["error.auth.spoken", "doctor.ca_missing"])
+def test_english_strings_exist_for_spoken_lines(key: str) -> None:
+    """§17.5: английская локаль обязана покрыть каждую реплику (проверка в
+    :mod:`tests.test_i18n`); здесь — что она действительно переводит."""
     # Act
     spoken = translator("en").t(key)
 
-    # Assert: en — задел (§1); служебный ключ показан не бывает
-    assert (key in CATALOGS["en"]) is in_english
+    # Assert: служебный ключ показан не бывает
+    assert key in CATALOGS["en"]
     assert spoken != key
-    if not in_english:
-        assert spoken == CATALOGS["ru"][key]
+    assert spoken != CATALOGS["ru"][key]
+
+
+def test_missing_english_string_falls_back_to_russian(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Дырка в en не должна быть видна пользователю: звучит русский (§1)."""
+    # Arrange: ключ есть только в русском каталоге
+    monkeypatch.setitem(CATALOGS["ru"], "test.ru-only", "Только по-русски.")
+
+    # Act
+    spoken = translator("en").t("test.ru-only")
+
+    # Assert
+    assert "test.ru-only" not in CATALOGS["en"]
+    assert spoken == "Только по-русски."
 
 
 def test_unknown_locale_falls_back_to_default() -> None:

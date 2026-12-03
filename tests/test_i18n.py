@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from string import Formatter
+
 import pytest
 
 from chernysh.i18n import CATALOGS, PLURAL_SEP, translator
@@ -88,16 +90,21 @@ def test_unit_forms_use_the_catalog_separator(locale: str) -> None:
             assert "|" not in value, key
 
 
-def test_every_spoken_key_exists_in_english() -> None:
-    """Речь англоязычного пользователя не должна звучать по-русски.
+def test_catalogs_have_the_same_keys_and_slots() -> None:
+    """Английский каталог обязан покрывать русский целиком (§17.5).
 
-    CLI-строки (`doctor.*`, `config.*`) вправе отсутствовать и падать на `ru`
-    — это проверяет test_spoken_golden; ключи `speech.*` обязаны быть в обоих.
+    Раньше проверка касалась только `speech.*`: англоязычный пользователь
+    получал речь по-английски, а `doctor` и `config` — по-русски. Кириллица в
+    выводе ломает и озвучку (её читает TTS по метке языка), и смысл строк.
     """
-    missing = [
-        key for key in CATALOGS["ru"] if key.startswith("speech.") and key not in CATALOGS["en"]
-    ]
+    missing = sorted(key for key in CATALOGS["ru"] if key not in CATALOGS["en"])
+    extra = sorted(key for key in CATALOGS["en"] if key not in CATALOGS["ru"])
     assert not missing, missing
+    assert not extra, extra
+    for key in CATALOGS["ru"]:
+        slots_ru = {name for _, name, _, _ in Formatter().parse(CATALOGS["ru"][key]) if name}
+        slots_en = {name for _, name, _, _ in Formatter().parse(CATALOGS["en"][key]) if name}
+        assert slots_ru == slots_en, (key, slots_ru, slots_en)
 
 
 def test_english_is_translatable_without_touching_russian_data() -> None:

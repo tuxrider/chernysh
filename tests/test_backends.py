@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from chernysh.a11y import announce
 from chernysh.a11y.backends import (
     Backend,
     BackendUnavailable,
@@ -426,3 +427,59 @@ def test_f7_source_cycle_follows_the_spec() -> None:
     # Assert: обход и подписи — один источник для фронта и речи (§9)
     assert SOURCE_CYCLE == ("answer", "trace", "off")
     assert set(PANE_KEYS) == {"dialog", "trace", "answer"}
+
+
+class _Channel:
+    """Подставной диктор для :func:`screen_reader`: только ответ «я есть»."""
+
+    journal = False
+
+    def __init__(self, name: str, *, alive: bool, log: list[str]) -> None:
+        self.name = name
+        self._alive = alive
+        self._log = log
+
+    def available(self) -> bool:
+        self._log.append(f"probe:{self.name}")
+        return self._alive
+
+    def close(self) -> None:
+        self._log.append(f"close:{self.name}")
+
+
+def _patch_readers(monkeypatch: pytest.MonkeyPatch, *, nvda: bool, speechd: bool) -> list[str]:
+    """Подменить оба дикторских канала; вернуть журнал вызовов."""
+    log: list[str] = []
+    monkeypatch.setattr(announce, "NvdaBackend", lambda: _Channel("nvda", alive=nvda, log=log))
+    monkeypatch.setattr(
+        announce, "SpeechdBackend", lambda: _Channel("speechd", alive=speechd, log=log)
+    )
+    return log
+
+
+def test_screen_reader_reports_the_channel_that_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange: NVDA молчит, speechd отвечает (§8: NVDA → SAPI → speechd)
+    log = _patch_readers(monkeypatch, nvda=False, speechd=True)
+
+    # Act / Assert
+    assert announce.screen_reader() == "speechd"
+    assert log == ["probe:nvda", "close:nvda", "probe:speechd", "close:speechd"]
+
+
+def test_screen_reader_is_empty_when_nothing_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    _patch_readers(monkeypatch, nvda=False, speechd=False)
+
+    # Act / Assert: «не обнаружен» — это пустая строка, а не исключение
+    assert announce.screen_reader() == ""
+
+
+def test_screen_reader_closes_what_it_probed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange: проба `doctor` не оставляет висящего соединения с диктором
+    log = _patch_readers(monkeypatch, nvda=True, speechd=False)
+
+    # Act
+    assert announce.screen_reader() == "nvda"
+
+    # Assert: первый ответ победил, второй канал не тронут
+    assert log == ["probe:nvda", "close:nvda"]

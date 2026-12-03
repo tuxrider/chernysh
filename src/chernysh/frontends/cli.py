@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import re
 import signal
 import sys
 import threading
@@ -192,6 +194,23 @@ def make_reader(history: Path) -> Reader:
         return session.prompt(prompt)
 
     return read
+
+
+#: экранированные последовательности ANSI (цвет, курсор) — см. :func:`plain`
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[0-9A-Za-z]")
+
+
+def plain(text: str) -> str:
+    """Сбросить ANSI-коды, если задан `NO_COLOR` (§5).
+
+    Сам Chernysh цвет не печатает (§11) — функция держит это обещание, если
+    код или зависимость на нашем пути вывода (``_emit``, ``Chat._print``)
+    всё-таки его добавят. Помощь `typer` раскрашивает только живой терминал,
+    и `rich` уважает `NO_COLOR` сам, до того как текст дойдёт сюда.
+    """
+    if not os.environ.get("NO_COLOR"):
+        return text
+    return _ANSI.sub("", text)
 
 
 def use_utf8(stream: TextIO) -> None:
@@ -816,7 +835,7 @@ class Chat:
     def _print(self, *lines: str) -> None:
         """Append в stdout без управления курсором (§11)."""
         for line in lines:
-            print(line, file=self.out, flush=True)
+            print(plain(line), file=self.out, flush=True)
 
     def _say(self, text: str) -> None:
         """Команда отвечает и текстом, и речью — из одного источника (§9)."""

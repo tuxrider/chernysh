@@ -23,6 +23,7 @@ from chernysh.config import data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
+from chernysh.frontends.cli import plain
 from chernysh.i18n import translator
 from tests.helpers import ScriptedServer, sse_response, sse_text
 
@@ -239,14 +240,31 @@ def test_doctor_says_the_probe_cache_is_empty(runner: CliRunner, app_config: Pat
     assert "проба ещё не выполнялась" in line
 
 
-def test_doctor_says_the_screen_reader_speaks_by_default(
-    runner: CliRunner, app_config: Path
+def test_doctor_names_the_detected_screen_reader(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Act: ``source`` по умолчанию ``sr`` — терминал уже читает скринридер (§11)
+    """§5: доктор говорит, обнаружен ли скринридер — а не верит конфигу на слово."""
+    # Arrange
+    monkeypatch.setattr("chernysh.__main__.screen_reader", lambda: "nvda")
+
+    # Act: ``source`` по умолчанию ``sr`` — говорит диктор, Chernysh молчит (§11)
     result = runner.invoke(app, ["doctor"])
 
     # Assert
-    assert "Речь: читает экран" in result.stdout
+    assert "Речь: читает экран: NVDA" in result.stdout
+
+
+def test_doctor_admits_there_is_no_screen_reader(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: конфигурация просит ``sr``, а диктора нет — об этом надо сказать
+    monkeypatch.setattr("chernysh.__main__.screen_reader", lambda: "")
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: без диктора речи не будет, и doktor это признаёт (§5, §11)
+    assert "Речь: диктор не найден" in result.stdout
 
 
 def test_doctor_names_the_speech_channel(runner: CliRunner, app_config: Path) -> None:
@@ -545,3 +563,21 @@ def test_set_key_reports_a_broken_keyring(runner: CliRunner, app_config: Path) -
     assert failed.exit_code == EXIT_FAIL
     assert SECRET not in failed.stdout
     assert translator("ru").t("secret.not_saved") in failed.stdout
+
+
+def test_no_color_strips_ansi_before_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """§5: `NO_COLOR` уважается — скринридеру цвет только мешает (§11)."""
+    # Arrange
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    # Act / Assert
+    assert plain("[31mГотово[0m") == "Готово"
+
+
+def test_color_survives_without_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Без `NO_COLOR` чужую раскраску не трогаем: пользователь её и хотел."""
+    # Arrange
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    # Act / Assert
+    assert plain("[31mГотово[0m") == "[31mГотово[0m"

@@ -41,6 +41,12 @@ uv run chernysh ask --provider local "Привет"       # любой OpenAI-с
 `~/.local/share/chernysh` (или `XDG_DATA_HOME`); история ввода — в `state_dir()`;
 конфиг — в `config_path()` либо там, где стоит `CHERNYSH_CONFIG`.
 
+Переменные окружения (ТЗ §5) бьют конфиг: `CHERNYSH_PROVIDER` (активный
+профиль), `CHERNYSH_CONFIG` (путь к `config.toml`), `GIGACHAT_CREDENTIALS`,
+`GIGACHAT_SCOPE`, `GIGACHAT_MODEL`, `GIGACHAT_CA_BUNDLE_PATH` (имена совместимы
+с официальным SDK), `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`.
+`NO_COLOR` — обещание не красить (§11); наш вывод плоский и без неё.
+
 | Файл | Что в нём | В git? |
 |---|---|---|
 | `data.db` | история диалогов (ТЗ §6.3) и кэш пробы возможностей (§4.4, сутки) | нет |

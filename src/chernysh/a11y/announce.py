@@ -25,6 +25,7 @@ Web-серверу, где события приходят из цикла async
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from collections import deque
@@ -88,6 +89,24 @@ class EventLike(Protocol):
     def payload(self) -> Mapping[str, object]:
         """Поля события."""
         ...
+
+
+def screen_reader() -> str:
+    """Имя обнаруженного диктора экрана, иначе ``""`` (§5 требует строки в `doctor`).
+
+    Пробуются только каналы самого скринридера: журнал и плеер — это речь
+    Chernysh, а не диктор, и «скринридер обнаружен» про них врать не должно.
+    Диктор может стоять и молчать в фоне — `testIfRunning` и коннект к speechd
+    это ловят, поэтому проба активная, но безопасная: ни одного звука.
+    """
+    for backend in (NvdaBackend(), SpeechdBackend()):
+        with contextlib.suppress(Exception):
+            if backend.available():
+                name = backend.name
+                backend.close()
+                return name
+            backend.close()
+    return ""
 
 
 def auto_backends(*, log_path: Path | None = None, rate: int = 0) -> tuple[Backend, ...]:

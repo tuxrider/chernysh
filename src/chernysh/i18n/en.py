@@ -107,6 +107,7 @@ MESSAGES: dict[str, str] = {
     "cli.error_prefix": "Error: ",
     "cli.request_cancelled": "Request cancelled, partial answer kept.",
     "cli.ask_usage": "Pass the request text or pipe it into stdin.",
+    "cli.export.model": "Model",
     "doctor.title": "Chernysh: diagnostics",
     "common.yes": "yes",
     "common.no": "no",

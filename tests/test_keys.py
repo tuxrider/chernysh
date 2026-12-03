@@ -75,7 +75,7 @@ TZ_CMDS = (
     "/repeat",
     "/save md|txt|html",
     "/speak on|off|answer|trace",
-    "/verbosity brief|normal|full",
+    "/verbosity brief|normal|detailed",
     "/explain",
     "/status",
     "/key",

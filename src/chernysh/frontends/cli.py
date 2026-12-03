@@ -662,8 +662,17 @@ class Chat:
         self._say(self.tr.t("chat.speech_now", mode=wanted))
 
     def _verbosity(self, args: tuple[str, ...]) -> None:
-        """/verbosity brief|normal|full — подробности про пути и латиницу (§8.5)."""
-        alias: dict[str, str] = {"brief": "brief", "normal": "normal", "full": "detailed"}
+        """/verbosity brief|normal|detailed — про латиницу и пути (§8.5).
+
+        Слова — из ТЗ §5; «full» принимается как синоним «detailed», чтобы
+        не заучивать четвёртое значение.
+        """
+        alias: dict[str, str] = {
+            "brief": "brief",
+            "normal": "normal",
+            "detailed": "detailed",
+            "full": "detailed",
+        }
         wanted = args[0].lower() if args else ""
         if wanted not in alias:
             self._fail("chat.need_verbosity")

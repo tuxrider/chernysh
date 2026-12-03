@@ -167,7 +167,10 @@ KEYMAP: tuple[Binding, ...] = (
         "/speak on|off|answer|trace",
     ),
     Binding(
-        Action.VERBOSITY, "speech.hint.verbosity", (Bind(Key.F8),), "/verbosity brief|normal|full"
+        Action.VERBOSITY,
+        "speech.hint.verbosity",
+        (Bind(Key.F8),),
+        "/verbosity brief|normal|detailed",
     ),
     Binding(Action.EXPLAIN, "speech.hint.explain", (Bind(Key.F9),), "/explain"),
     Binding(Action.NEW_DIALOG, "speech.hint.new_dialog", (Bind(Key.CTRL_N),), "/new"),
@@ -190,7 +193,7 @@ CMDS: tuple[Command, ...] = (
     Command("repeat", "speech.cmd.repeat", Action.REPEAT),
     Command("save", "speech.cmd.save", Action.SAVE, "md|txt|html"),
     Command("speak", "speech.cmd.speak", Action.SPEECH_SOURCE, "on|off|answer|trace"),
-    Command("verbosity", "speech.cmd.verbosity", Action.VERBOSITY, "brief|normal|full"),
+    Command("verbosity", "speech.cmd.verbosity", Action.VERBOSITY, "brief|normal|detailed"),
     Command("explain", "speech.cmd.explain", Action.EXPLAIN),
     Command("status", "speech.cmd.status", Action.STATUS),
     Command("key", "speech.cmd.key", Action.SHOW_KEY),

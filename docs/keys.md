@@ -51,7 +51,7 @@
 | `/repeat` | Повторить последнее предложение. |
 | `/save md\|txt\|html` | Экспортировать ответ: md, txt или html. |
 | `/speak on\|off\|answer\|trace` | Речь: on, off или источник — answer, trace. |
-| `/verbosity brief\|normal\|full` | Подробность речи: brief, normal, full. |
+| `/verbosity brief\|normal\|detailed` | Подробность речи: brief, normal, detailed. |
 | `/explain` | Попросить объяснить последний ответ. |
 | `/status` | Модель, токены, баланс. |
 | `/key` | Показать имя следующей нажатой клавиши. |

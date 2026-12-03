@@ -62,7 +62,7 @@ MESSAGES: dict[str, str] = {
     "speech.cmd.repeat": "Repeat the last sentence.",
     "speech.cmd.save": "Export the answer: md, txt or html.",
     "speech.cmd.speak": "Speech: on, off or a source — answer, trace.",
-    "speech.cmd.verbosity": "Speech detail: brief, normal, full.",
+    "speech.cmd.verbosity": "Speech detail: brief, normal, detailed.",
     "speech.cmd.explain": "Ask for an explanation of the last answer.",
     "speech.cmd.status": "Model, tokens, balance.",
     "speech.cmd.key": "Report the name of the next pressed key.",

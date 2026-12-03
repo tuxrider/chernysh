@@ -10,9 +10,13 @@
 
 ## Статус
 
-Фаза **Ф0 — скелет** (ТЗ §16): конфигурация, `doctor`, провайдеры GigaChat и
-OpenAI-совместимый, проба возможностей, `chernysh ask`. Line-mode и речь — Ф1,
-инструменты — Ф2, web GUI — Ф3.
+Фаза **Ф1 — line-mode и речь** (ТЗ §16) сделана: интерактивный чат
+`chernysh chat` с печатью по предложениям, слэш-командами §9, историей
+ввода, речевым выводом (NVDA / SAPI / speechd / журнал) и `speech.log` для
+приёмки. Дальше — Ф2 (инструменты), Ф3 (web GUI), Ф4 (ход работы, TUI).
+
+Фаза **Ф0 — скелет**: конфигурация, `doctor`, провайдеры GigaChat и
+OpenAI-совместимый, проба возможностей, `chernysh ask`.
 
 ## Быстрый старт
 
@@ -20,16 +24,25 @@ OpenAI-совместимый, проба возможностей, `chernysh as
 uv sync                                   # зависимости, Python 3.12
 uv run chernysh doctor                     # диагностика: конфиг, CA, keyring, токен
 uv run chernysh config set-key --profile gigachat   # ключ авторизации, ввод без эха
+uv run chernysh chat                       # диалог: Enter — отправить, Ctrl+C — стоп
+uv run chernysh chat --speech on           # то же, с озвучкой ответа
 uv run chernysh ask "Привет"               # один запрос со стримом
 uv run chernysh ask --provider local "Привет"       # любой OpenAI-совместимый сервер
 ```
 
+В чате: `/help` — все команды (и озвучивается), `/speak on|off|answer|trace`,
+`/verbosity brief|normal|detailed`, `/repeat`, `/save md|txt|html`, `/quit`.
+Клавиши `F1`–`F9` — в [docs/keys.md](docs/keys.md), речь — в
+[docs/speech.md](docs/speech.md).
+
 ## Разработка
 
 ```sh
-uv run ruff check src tests && uv run ruff format --check src tests
+uv run ruff check src tests scripts && uv run ruff format --check src tests scripts
 uv run mypy                       # --strict для core/, a11y/, config, i18n (ТЗ §2)
-uv run pytest                     # парсеры SSE, refresh токена, маппинг ошибок (ТЗ §14)
+uv run pytest                     # парсеры SSE, refresh токена, chunker, речь, чат (ТЗ §14)
+uv run pytest -m golden           # только golden-строки речи §8.2
+uv run python scripts/gen_keys.py # карта клавиш docs/keys.md из a11y/keys.py
 ```
 
 Кодекс Python в этом репозитории поддержан вендоренными скиллами

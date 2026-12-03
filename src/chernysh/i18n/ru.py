@@ -177,7 +177,7 @@ MESSAGES: dict[str, str] = {
     "speech.cmd.repeat": "Повторить последнее предложение.",
     "speech.cmd.save": "Экспортировать ответ: md, txt или html.",
     "speech.cmd.speak": "Речь: on, off или источник — answer, trace.",
-    "speech.cmd.verbosity": "Подробность речи: brief, normal, full.",
+    "speech.cmd.verbosity": "Подробность речи: brief, normal, detailed.",
     "speech.cmd.explain": "Попросить объяснить последний ответ.",
     "speech.cmd.status": "Модель, токены, баланс.",
     "speech.cmd.key": "Показать имя следующей нажатой клавиши.",

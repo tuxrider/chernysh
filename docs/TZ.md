@@ -76,7 +76,7 @@ src/chernysh/
 tests/
   fixtures/sse/*.txt   записанные ответы: GigaChat v1/v2, OpenAI (текст, tools, reasoning)
   test_*.py
-docs/{TZ.md,adr/,keys.md}
+docs/{TZ.md,adr/,keys.md,speech.md}
 packaging/{windows/inno.iss,linux/chernysh.desktop,pyinstaller/*.spec}
 ```
 
@@ -112,7 +112,7 @@ class Event(BaseModel):
 | `tool_call` | `{"step":N,"name":"read_file","args":{...},"call_id":"..."}` | «Ход работы», речь (low) |
 | `tool_result` | `{"call_id":"...","ok":bool,"summary":"...","elapsed_ms":N}` | «Ход работы» |
 | `approval_request` | `{"id":"...","kind":"shell"\|"write"\|"edit","title":"...","detail":"...","options":["да","нет","объясни"]}` | фронтенд + речь (urgent) |
-| `approval_result` | `{"id":"...","decision":"yes"\|"no"\|"explain"}` | «Ход работы» |
+| `approval_result` | `{"id":"...","decision":"yes"\|"no"\|"explain"}` | «Ход работы»; речь при `decision="no"` — `Действие отменено.` (ADR-0010) |
 | `usage` | `{"prompt":N,"completion":N,"total":N,"model":"..."}` | статус-бар |
 | `error` | `{"code":"auth"\|"rate_limit"\|"network"\|"validation"\|"server"\|"internal","message":"...","retry_in":N\|null,"spoken":"..."}` | все, речь (urgent) |
 | `done` | `{"sentences":N,"elapsed_ms":N,"finish_reason":"stop"\|"length"\|"cancelled"}` | все, речь (normal) |
@@ -685,6 +685,27 @@ DoD задачи (все пункты обязательны): код + типы
   `request_filter`, `response_blacklist` (строки 2035, 2961). Нормализация —
   таблица `FINISH_MAP`: `function_call → tool_calls`, цензурное → `content_filter`,
   `function_call_error → error`; незнакомая причина не роняет стрим (§18).
+
+### Закрыто в Ф1 (речь и line-mode — подробности в `docs/adr/0007`…`docs/adr/0010`)
+
+- **18. Строки речи в §3 и §8.2 расходятся** (ADR-0010): `approval_result` в §3
+  речи не имеет вовсе, а §8.2 требует `Действие отменено.`; сводка панели в §3 —
+  событие фокуса, в §8.2 — реплика. Решено в пользу §8.2: панель и речь
+  строятся из одного события, таблица §3 дополнена этой строкой.
+- **19. `low` требует тишины, а не просто «не прерывать»** (§8 правило 1):
+  очередь ждёт `LOW_IDLE_S = 0.7` с — иначе шаг и статус отбрасываются. На
+  детальном треке иначе очередь растёт быстрее, чем произносится, и
+  пользователь слушает вчерашний шаг.
+- **20. Формат `speech.log`** — `ГГГГ-ММ-ДДTЧЧ:ММ:СС.мммZ флаг текст`, флаги `!`
+  (barge-in) и `-` (сброс по `Esc`). §13 требует сверять журнал с golden-строками,
+  но формат не задан; без флага приёмка не отличает прерванную реплику от обычной.
+- **21. Речь не требует зависимостей** (ADR-0007): NVDA — `ctypes` и
+  `nvdaControllerClient64.dll` из каталога NVDA, SAPI — `comtypes`, speechd —
+  `libspeechd.so.2`; всё поднимается лениво, без extra `speech` бэкенд просто
+  недоступен, а очередь падает в журнал.
+- **22. `Enter` в web не отправляет сообщение** (ADR-0009): в `textarea` он
+  переводит строку, поэтому отправка — `Ctrl+Enter` (как в §9), а карта клавиш
+  генерируется из одного источника — `a11y/keys.py` → `docs/keys.md`.
 
 1. Какие модели реально принимают аудио-вложения (`modalities` в `/models`) — влияет на Ф5 и на выбор ASR.
 2. `flags: ["execution_steps"]` в v2: что возвращает; можно ли строить `#trace` из ответа сервера вместо собственного трейса.

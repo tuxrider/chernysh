@@ -88,6 +88,7 @@ class Agent:
         bus: шина событий; по умолчанию своя.
         max_steps: потолок циклов (§6.1.4); 0 — взять из конфига.
         context_tokens: потолок токенов истории (§6.1.2).
+        stream: стримить ответ; ``False`` — один полный ответ (§4.1).
     """
 
     def __init__(
@@ -101,6 +102,7 @@ class Agent:
         max_steps: int = 0,
         context_tokens: int = CONTEXT_TOKENS,
         window: int = CONTEXT_MESSAGES,
+        stream: bool = True,
     ) -> None:
         self.sessions = sessions
         self.registry = registry
@@ -111,6 +113,7 @@ class Agent:
         #: 0 — значит «взять из конфига» при первом обращении (§5)
         self._max_steps = max_steps
         self._context_tokens = context_tokens
+        self.stream = stream
         self._tools: list[ToolCallEvent] = []
         self._usage: Usage | None = None
 
@@ -212,7 +215,7 @@ class Agent:
                 req = ChatRequest(
                     model=model,
                     messages=rows,
-                    stream=True,
+                    stream=self.stream,
                     temperature=profile.temperature,
                     top_p=profile.top_p,
                     max_tokens=max_tokens or profile.max_tokens,
@@ -232,6 +235,13 @@ class Agent:
                 turn.finish_reason = "error"
                 break
         except asyncio.CancelledError:
+            turn = self._save(session_id, projector, turn, cancelled=True)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(self._stopped(projector))
+            self._record(session_id, mark)
+            raise
+        except KeyboardInterrupt:
+            # §6.1: Ctrl+C — тот же исход, что и Escape: черновик с пометкой
             turn = self._save(session_id, projector, turn, cancelled=True)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(self._stopped(projector))

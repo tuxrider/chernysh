@@ -38,8 +38,8 @@ from .config import (
     verify_paths_writable,
 )
 from .core.capabilities import ProbeResult, probe
-from .core.events import EventBus, StreamProjector, spoken_for
-from .core.provider import ChatRequest, LLMProvider, Message, ProviderError
+from .core.events import spoken_for
+from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
 from .i18n import Translator, translator
 
@@ -89,110 +89,21 @@ def ask(
     provider: str = typer.Option("", "--provider", "-p", help="Имя профиля из конфига."),
     model: str = typer.Option("", "--model", "-m", help="Модель вместо значения профиля."),
     no_stream: bool = typer.Option(False, "--no-stream", help="Запросить ответ целиком."),
+    speech: str = typer.Option(
+        "", "--speech", help="on — говорить самому, off — молчать (ТЗ §11)."
+    ),
 ) -> None:
-    """Один запрос к активному профилю, стрим в stdout (ТЗ §16 Ф0)."""
+    """Один запрос к активному профилю: ответ в stdout и в истории (ТЗ §6.3, §11)."""
+    from .frontends.cli import Chat
+
     prompt = text.strip() or _read_stdin()
     if not prompt:
         _emit(translator().t("cli.ask_usage"))
         raise typer.Exit(EXIT_FAIL)
-    settings, tr = _context(provider)
-    registry = ProviderRegistry(settings)
-    try:
-        client = registry.get()
-    except ProviderError as err:
-        _emit(f"{tr.t('cli.error_prefix')}{spoken_for(err, tr)}")
-        raise typer.Exit(EXIT_FAIL) from err
-    profile = registry.profile()
-    req = ChatRequest(
-        model=model or profile.model,
-        messages=[Message(role="user", content=prompt)],
-        stream=not no_stream,
-        temperature=profile.temperature,
-        top_p=profile.top_p,
-        max_tokens=profile.max_tokens,
-        # в ask и пайпах интервал стрима — 0: печатаем сразу, речью не «заикаемся» (§4.2)
-        update_interval_ms=0,
-    )
-    # aclose выполнен внутри _stream_answer: клиент и ответ живут в одном стеке
-    raise typer.Exit(asyncio.run(_stream_answer(client, req, tr)))
-
-
-async def _stream_answer(client: LLMProvider, req: ChatRequest, tr: Translator) -> int:
-    """Прогнать стрим через проектор событий и напечатать его.
-
-    Args:
-        client: активный провайдер.
-        req: запрос с историей из одного сообщения (инструменты — Ф2).
-        tr: переводчик локали конфига.
-
-    Returns:
-        Код выхода: 0 — ответ получен, 1 — ошибка, 130 — отменено.
-    """
-    bus = EventBus()
-    projector = StreamProjector(bus, session_id="ask", tr=tr, model=req.model)
-    queue = bus.subscribe()
-    printer = asyncio.create_task(_print_stream(queue, tr))
-    code = EXIT_OK
-    try:
-        await projector.status("connecting")
-        async for event in client.chat(req):
-            await projector.provider(event)
-    except asyncio.CancelledError:
-        await projector.done("cancelled")
-        code = EXIT_CANCELLED
-    except KeyboardInterrupt:
-        await projector.done("cancelled")
-        code = EXIT_CANCELLED
-    except ProviderError as err:
-        await projector.error(err)
-        await projector.done("error")
-        code = EXIT_FAIL
-    finally:
-        await projector.status("idle")
-        if "done" not in projector.bus.types():
-            # печать обязана допечатать хвост: без done подписчик не завершится
-            await projector.done("error")
-        with contextlib.suppress(asyncio.CancelledError, TimeoutError):
-            await asyncio.wait_for(printer, timeout=5.0)
-        await client.aclose()
-    return code
-
-
-async def _print_stream(queue: asyncio.Queue[Any], tr: Translator) -> None:
-    """Печать порциями по предложениям, а не по токенам (ТЗ §11)."""
-    buffer = ""
-    while True:
-        event = await queue.get()
-        if event.type == "delta":
-            buffer += str(event.payload.get("text", ""))
-            while True:
-                sentence, rest = _split_sentence(buffer)
-                if sentence is None:
-                    break
-                _emit(sentence)
-                buffer = rest
-        elif event.type == "error":
-            _emit(f"{tr.t('cli.error_prefix')}{event.payload.get('spoken', '')}")
-        elif event.type == "done":
-            tail = buffer.strip()
-            if tail:
-                _emit(tail)
-            if event.payload.get("finish_reason") == "cancelled":
-                # golden-строка §8.2: «Остановлено.» — та же фраза в речи и в CLI
-                _emit(tr.t("speech.cancelled"))
-            return
-
-
-def _split_sentence(buffer: str) -> tuple[str | None, str]:
-    """Отрезать первое предложение; ``None`` — точки ещё не было.
-
-    Сокращения и «точка между цифрами» — задача ``a11y/chunker.py`` в Ф1
-    (ТЗ §8.1); здесь только граница по первому знаку препинания.
-    """
-    for position, char in enumerate(buffer):
-        if char in ".!?…":
-            return buffer[: position + 1].strip(), buffer[position + 1 :]
-    return None, buffer
+    settings, _ = _context(provider)
+    wanted = {"on": True, "off": False}.get(speech.strip().lower())
+    chat = Chat.create(settings, model=model, speech=wanted, stream=not no_stream)
+    raise typer.Exit(chat.one_shot(prompt))
 
 
 def _read_stdin() -> str:

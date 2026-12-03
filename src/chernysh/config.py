@@ -262,6 +262,19 @@ class Settings(BaseSettings):
     def active_name(self) -> str:
         return self.provider.active
 
+    def with_active(self, name: str) -> Settings:
+        """Сменить активный профиль — как ``--provider`` (ТЗ §5)."""
+        return self.model_copy(
+            update={"provider": self.provider.model_copy(update={"active": name})}
+        )
+
+    def with_model(self, model: str) -> Settings:
+        """Модель активного профиля — как ``--model``, без записи в файл (ТЗ §5)."""
+        name = self.active_name()
+        if name not in self.providers:
+            raise KeyError(name)
+        return self.with_profile(name, self.providers[name].model_copy(update={"model": model}))
+
     def with_profile(self, name: str, profile: ProviderProfile) -> Settings:
         providers = dict(self.providers)
         providers[name] = profile

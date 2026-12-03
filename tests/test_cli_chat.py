@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import io
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -446,6 +446,36 @@ def test_once_prints_one_turn_and_closes(tmp_path: Path) -> None:
     # Assert: так же будет печатать ``chernysh ask`` (шаг 9)
     assert code == 0
     assert chat.tr.t("cli.answer") in out.getvalue()
+
+
+class _InterruptingProvider(StubProvider):
+    """Лента, обрывающаяся Ctrl+C посреди ответа (ТЗ §6.1)."""
+
+    async def _stream(self) -> AsyncIterator[Any]:
+        yield Delta(text="Начало ответа.")
+        raise KeyboardInterrupt
+
+
+def test_ctrl_c_inside_stream_still_reports_cancellation(tmp_path: Path) -> None:
+    # Arrange: синхронная обёртка — единственный слой, который видит гибель loop
+    chat, _, out, _ = make_chat(tmp_path, [], lines=[])
+    chat.agent = Agent(
+        chat.sessions,
+        cast(ProviderRegistry, _StubRegistry(_InterruptingProvider([]))),
+        tr=chat.tr,
+        splitter=Chunker(),
+    )
+
+    # Act: обёртка закрывает хранилище, поэтому id диалога берём заранее
+    session = chat._dialog()
+    code = chat.one_shot("длинный")
+
+    # Assert: golden-фраза §8.2, код отмены, черновик остался в истории
+    assert code == EXIT_CANCELLED
+    assert chat.tr.t("speech.cancelled") in out.getvalue()
+    with Sessions(chat.sessions.path) as store:
+        draft = store.last(session, role="assistant")
+    assert draft is not None and draft.cancelled
 
 
 def test_tty_observer_stays_quiet_without_a_terminal(tmp_path: Path) -> None:

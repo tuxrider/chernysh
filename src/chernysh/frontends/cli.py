@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import signal
 import sys
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol, TextIO, runtime_checkable
+from types import FrameType
+from typing import Any, Protocol, TextIO, runtime_checkable
 
 from ..a11y.announce import Announcer, EventSpeaker, pick_backend
 from ..a11y.backends.base import BackendUnavailable
@@ -98,10 +100,12 @@ class NullObserver:
 
 
 class TtyObserver:
-    """Ловит одиночный ``Esc`` в клавиатурном потоке (ТЗ §9: ``Esc`` — остановить).
+    """Ловит ``Esc`` и Ctrl+C, пока идёт ход (ТЗ §9: ``Esc`` — остановить).
 
     Читает ``stdin`` в cbreak-режиме только пока активен, поэтому обычный ввод
-    ``readline`` ему не мешает; при ошибке терминала молча сдаётся.
+    ``readline`` ему не мешает; при ошибке терминала молча сдаётся. Ctrl+C на
+    время хода превращается в тот же флаг: иначе ``KeyboardInterrupt`` выкидывает
+    из цикла событий, и черновик ответа теряется вместе с печатью (§6.1).
     """
 
     def __init__(self, *, poll_s: float = ESC_POLL_S) -> None:
@@ -110,27 +114,36 @@ class TtyObserver:
         self._pressed = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._previous: Any = None
 
     def start(self) -> None:
-        """Запустить поток, если stdin — терминал."""
+        """Запустить поток и перехватить Ctrl+C, если stdin — терминал."""
         if self._thread is not None or not _stdin_tty():
             return
         self._pressed = False
         self._stop.clear()
+        self._previous = _watch_ctrl_c(self._on_ctrl_c)
         self._thread = threading.Thread(target=self._run, name="chernysh-esc", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        """Остановить поток."""
+        """Остановить поток и вернуть прежний обработчик Ctrl+C."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=self._poll_s * 4)
             self._thread = None
+        _release_ctrl_c(self._previous)
+        self._previous = None
 
     @property
     def pressed(self) -> bool:
-        """Нажимали ли ``Esc`` с момента :meth:`start`."""
+        """Нажимали ли ``Esc`` или Ctrl+C с момента :meth:`start`."""
         return self._pressed
+
+    def _on_ctrl_c(self, signum: int, frame: FrameType | None) -> None:
+        """Обработчик SIGINT: только поставить флаг — отменит ход опросчик."""
+        del signum, frame
+        self._pressed = True
 
     def _run(self) -> None:
         while not self._stop.wait(self._poll_s):
@@ -143,6 +156,21 @@ def use_utf8(stream: TextIO) -> None:
     """Кириллица в Windows Terminal: просим UTF-8 там, где поток это умеет."""
     with contextlib.suppress(Exception):
         stream.reconfigure(encoding="utf-8")
+
+
+def _watch_ctrl_c(handler: Callable[[int, FrameType | None], None]) -> Any:
+    """Поставить обработчик SIGINT; вернуть прежний (``None`` — не получилось)."""
+    try:
+        return signal.signal(signal.SIGINT, handler)
+    except (OSError, RuntimeError, ValueError):  # не главный поток, нет сигнала
+        return None
+
+
+def _release_ctrl_c(previous: Any) -> None:
+    if previous is None:
+        return
+    with contextlib.suppress(OSError, RuntimeError, ValueError):
+        signal.signal(signal.SIGINT, previous)
 
 
 def _stdin_tty() -> bool:
@@ -195,6 +223,8 @@ class Chat:
         escape: фабрика наблюдателя за ``Esc``.
         history: файл истории ввода; пусто — не вести.
         export_dir: куда писать ``/save`` (§6.3); пусто — :func:`config.data_dir`.
+        session: id диалога, с которого начинаем (``chernysh resume``); пусто — новый.
+        stream: стримить ответ; ``False`` — печатать целиком (§4.1).
     """
 
     agent: Agent
@@ -207,9 +237,13 @@ class Chat:
     escape: Callable[[], Observer] = NullObserver
     history: str | Path = ""
     export_dir: str | Path = ""
+    session: str = ""
+    stream: bool = True
 
     def __post_init__(self) -> None:
-        self._session = ""
+        self._session = self.session
+        #: ход отменили мы (Escape, /stop, Ctrl+C) — печать это учитывает
+        self._cancel_requested = False
         self._answer = ""
         self._running: asyncio.Task[object] | None = None
         self._speaker = (
@@ -230,6 +264,9 @@ class Chat:
         speech: bool | None = None,
         escape: Callable[[], Observer] | None = None,
         history: str | Path | None = None,
+        session: str = "",
+        model: str = "",
+        stream: bool = True,
     ) -> Chat:
         """Собрать line-mode из конфига.
 
@@ -243,11 +280,16 @@ class Chat:
                 (при ``sr`` молчим, чтобы не дублировать скринридер).
             escape: подставной наблюдатель за ``Esc``.
             history: файл истории; ``None`` — ``state_dir()/history``.
+            session: id диалога для продолжения (§6.3); пусто — новый.
+            model: модель вместо значения профиля (§5).
+            stream: ``False`` — отвечать без стрима.
 
         Returns:
             :class:`Chat`, готовый к :meth:`run`.
         """
         conf = settings if settings is not None else load_settings()
+        if model:
+            conf = conf.with_model(model)
         tr = translator(conf.ui.locale)
         store = sessions if sessions is not None else Sessions(data_db_path())
         providers = registry if registry is not None else ProviderRegistry(conf)
@@ -255,7 +297,7 @@ class Chat:
         if speech is True or (speech is None and conf.speech.source == "tts"):
             talker = cls.make_announcer(conf, tr)
         return cls(
-            agent=Agent(store, providers, tr=tr, splitter=Chunker()),
+            agent=Agent(store, providers, tr=tr, splitter=Chunker(), stream=stream),
             sessions=store,
             settings=conf,
             tr=tr,
@@ -265,6 +307,7 @@ class Chat:
             escape=escape if escape is not None else TtyObserver,
             history=state_dir() / "history" if history is None else history,
             export_dir=data_dir() / "exports",
+            session=session,
         )
 
     @staticmethod
@@ -284,7 +327,26 @@ class Chat:
 
     def run(self) -> int:
         """Интерактивный цикл до ``/quit``, EOF или Ctrl+C; вернуть код выхода."""
-        return asyncio.run(self.arun())
+        return self._loop(self.arun())
+
+    def one_shot(self, text: str) -> int:
+        """Один ход синхронно — точкой входа для ``chernysh ask`` (§11)."""
+        return self._loop(self.once(text))
+
+    def _loop(self, awaitable: Coroutine[Any, Any, int]) -> int:
+        """Прогнать coro и не потерять исход при Ctrl+C.
+
+        ``KeyboardInterrupt``, поднятый внутри задачи, asyncio не отдаёт
+        ``await``: он выкидывает из ``run_forever`` и убивает loop, поэтому
+        обработчики в корутинах до него не доживают (§6.1).
+        """
+        try:
+            return asyncio.run(awaitable)
+        except KeyboardInterrupt:
+            self._print(self.tr.t("speech.cancelled"))
+            with contextlib.suppress(Exception):
+                self.close()
+            return EXIT_CANCELLED
 
     async def arun(self) -> int:
         """Асинхронная часть :meth:`run` — одна, чтобы тесты не плодили loop."""
@@ -324,7 +386,15 @@ class Chat:
         outcome = await self._turn(text)
         await self._release()
         self.close()
-        return EXIT_CANCELLED if outcome == "cancelled" else EXIT_OK
+        if outcome == "cancelled":
+            return EXIT_CANCELLED
+        return EXIT_FAIL if outcome == "error" else EXIT_OK
+
+    def _stop_now(self) -> None:
+        """Отменить текущий ход: тот же путь, что у ``/stop`` и Escape."""
+        if self._running is not None:
+            self._cancel_requested = True
+            self._running.cancel()
 
     async def handle(self, line: str) -> str | None:
         """Обработать строку ввода: слэш-команда §9 или реплика."""
@@ -373,12 +443,16 @@ class Chat:
             while not task.done():
                 await asyncio.sleep(ESC_POLL_S)
                 if observer.pressed:
-                    task.cancel()
+                    self._stop_now()
                     outcome = "cancelled"
                     break
             try:
                 turn = await task
             except asyncio.CancelledError:
+                self._cancel_requested = True
+                outcome = "cancelled"
+            except KeyboardInterrupt:
+                # Ctrl+C внутри стрима: агент сам напечатал «Остановлено.»
                 outcome = "cancelled"
             except ProviderError:
                 # §3: фразу об ошибке печатает подписчик на шине — цикл не роняем
@@ -390,8 +464,6 @@ class Chat:
                 if turn.finish_reason == "cancelled":
                     outcome = "cancelled"
             await printer
-            if outcome == "cancelled":
-                self._print(self.tr.t("cli.request_cancelled"))
         finally:
             observer.stop()
             self._running = None
@@ -419,8 +491,15 @@ class Chat:
                     spoken = str(payload.get("spoken", ""))
                     self._print(f"{self.tr.t('cli.error_prefix')}{spoken}")
                 case "done":
-                    if payload.get("finish_reason") == "cancelled" and not first:
-                        self._print(self.tr.t("cli.partial_saved"))
+                    if payload.get("finish_reason") == "cancelled":
+                        # §11: отмену видно словами, а не только кодом выхода
+                        self._print(
+                            self.tr.t("cli.request_cancelled")
+                            if self._cancel_requested
+                            else self.tr.t("speech.cancelled")
+                        )
+                        if not first:
+                            self._print(self.tr.t("cli.partial_saved"))
                     return
 
     async def _speak_stream(self, queue: asyncio.Queue[object] | None) -> None:
@@ -523,7 +602,7 @@ class Chat:
         if self._running is None:
             self._say(self.tr.t("chat.nothing_to_stop"))
             return
-        self._running.cancel()
+        self._stop_now()
 
     def _repeat(self) -> None:
         """/repeat — повторить последний ответ текстом и в очередь речи (§9)."""

@@ -15,8 +15,10 @@ from typer.testing import CliRunner
 
 from chernysh import __version__
 from chernysh.__main__ import app
+from chernysh.config import data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
 from chernysh.core.registry import ProviderRegistry
+from chernysh.core.session import Sessions
 from tests.helpers import ScriptedServer, sse_response, sse_text
 
 CONFIG = """
@@ -43,10 +45,18 @@ def runner() -> CliRunner:
 
 @pytest.fixture
 def app_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Конфиг во временном каталоге + указатель ``CHERNYSH_CONFIG``."""
+    """Конфиг во временном каталоге + указатель ``CHERNYSH_CONFIG``.
+
+    Каталоги данных и состояния тоже уходят в ``tmp_path``: ``chat`` и ``ask``
+    пишут ``data.db`` и историю ввода, и тесты не должны трогать профиль
+    пользователя (§13 П-1).
+    """
     path = tmp_path / "config.toml"
     path.write_text(CONFIG, encoding="utf-8")
     monkeypatch.setenv("CHERNYSH_CONFIG", str(path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
     return path
 
 
@@ -191,17 +201,8 @@ def test_config_init_writes_template(
     assert "[providers.local]" in target.read_text(encoding="utf-8")
 
 
-@pytest.fixture
-def app_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Данные и состояние — во временном каталоге, не в профиле пользователя."""
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
-    return tmp_path
-
-
 def test_chat_runs_and_later_phases_stay_honest(
-    runner: CliRunner, app_config: Path, app_home: Path
+    runner: CliRunner, app_config: Path, tmp_path: Path
 ) -> None:
     # Act: chat молчит (--speech off) и сразу ловит EOF
     live = runner.invoke(app, ["chat", "--speech", "off"], input="")
@@ -212,7 +213,7 @@ def test_chat_runs_and_later_phases_stay_honest(
     assert "local" in live.stdout and "/help" in live.stdout
     assert [result.exit_code for result in phases] == [64, 64]
     assert all("фаза" in result.stdout for result in phases)
-    assert (app_home / "appdata" / "Chernysh" / "data.db").is_file()
+    assert (tmp_path / "appdata" / "Chernysh" / "data.db").is_file()
 
 
 def test_ask_reads_prompt_from_stdin(
@@ -223,10 +224,11 @@ def test_ask_reads_prompt_from_stdin(
 
     # Assert
     assert result.exit_code == 0
-    assert local_server.json_bodies[-1]["messages"][0]["content"] == "Привет из пайпа"
+    body = local_server.json_bodies[-1]["messages"]
+    assert body[-1] == {"role": "user", "content": "Привет из пайпа"}
 
 
-def test_ctrl_c_stops_stream_and_reports_cancellation(
+def test_ctrl_c_stops_ask_and_keeps_partial_answer(
     runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Arrange: сервер отдаёт одно предложение и обрывается по KeyboardInterrupt (§6.1)
@@ -237,10 +239,13 @@ def test_ctrl_c_stops_stream_and_reports_cancellation(
     # Act
     result = runner.invoke(app, ["ask", "Привет"])
 
-    # Assert: частичный ответ не потерян, код выхода — отмена
+    # Assert: код отмены и golden-фраза; черновик не потерян — он в истории (§6.3)
     assert result.exit_code == 130
-    assert "Привет." in result.stdout
     assert "Остановлено" in result.stdout
+    with Sessions(data_db_path()) as store:
+        draft = store.last(store.dialogs()[0].id, role="assistant")
+    assert draft is not None and draft.cancelled
+    assert draft.content.startswith("Привет")
 
 
 class InterruptedProvider:
@@ -248,6 +253,18 @@ class InterruptedProvider:
 
     kind = "openai"
     name = "interrupted"
+
+    async def capabilities(self) -> object:
+        from chernysh.core.provider import Capabilities
+
+        return Capabilities(stream=True)
+
+    async def models(self) -> list[str]:
+        return ["m"]
+
+    async def count_tokens(self, messages: object) -> int | None:
+        del messages
+        return None
 
     async def chat(self, req: object) -> object:
         from chernysh.core.provider import Delta

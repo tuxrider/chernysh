@@ -384,14 +384,23 @@ class Announcer:
             self.drain()
 
     def _enqueue(self, text: str, priority: Priority) -> None:
-        """Поставить реплику: `urgent` — в голову, переполнение — выбросить старое."""
+        """Поставить реплику: `urgent` — в голову, переполнение — выбросить старое.
+
+        Между собой `urgent` идут в порядке очереди: приветствие и подсказка —
+        две важные реплики подряд, и переставлять их местами права нет (§8,
+        §11). В голову вставка лишь для того, чтобы опередить `normal`/`low`.
+        """
+        item = _Item(text, priority)
         with self._lock:
             if priority == "urgent":
-                self._queue.appendleft(_Item(text, priority))
+                offset = 0
+                while offset < len(self._queue) and self._queue[offset].priority == "urgent":
+                    offset += 1
+                self._queue.insert(offset, item)
                 return
             if len(self._queue) >= self._queue_limit:
                 self._evict()
-            self._queue.append(_Item(text, priority))
+            self._queue.append(item)
 
     def _evict(self) -> None:
         """Очередь полна: жертвуем самой старой неважной репликой — свежая важнее."""

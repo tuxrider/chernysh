@@ -94,6 +94,20 @@ def test_urgent_goes_ahead_of_the_queue() -> None:
     assert backend.heard == ["Отвечай сразу!", "Обычная."]
 
 
+def test_urgent_lines_keep_their_own_order() -> None:
+    # Arrange: две важные реплики подряд (приветствие и подсказка) — не вразнобой
+    ann, backend, _ = announcer()
+    ann.announce("Профиль local, модель m.", priority="urgent")
+    ann.announce("Конфига нет.", priority="urgent")
+    ann.announce("Обычная.")
+
+    # Act
+    ann.drain()
+
+    # Assert: urgent обгоняют очередь, но между собой идут в порядке появления
+    assert backend.heard == ["Профиль local, модель m.", "Конфига нет.", "Обычная."]
+
+
 def test_urgent_interrupts_current_speech() -> None:
     # Arrange
     ann, backend, _ = announcer()

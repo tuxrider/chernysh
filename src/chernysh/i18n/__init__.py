@@ -6,7 +6,7 @@
 из конфига и передаётся в ядро явно — так golden-тесты речи (§8.2) собирают
 оба каталога без сброса глобалов между тестами.
 
-Зависящие от языка *данные* — числительные, падежные формы, даты (§8.2, §8.5) —
+Зависящие от языка *данные* — числительные, падежные формы, даты (§8.2, §8, п. 5) —
 живут в модулях локалей, а не в логике: ``a11y/speakable.py`` вызывает
 :meth:`Translator.date` и :meth:`Translator.count` вместо ветвления
 «если локаль русская». Протокол :class:`LocaleModule` описывает этот контракт,
@@ -34,7 +34,7 @@ class LocaleModule(Protocol):
         ...
 
     def unit_gender(self, key: str) -> str:
-        """Род единицы (``m``/``f``/``n``): «две строки», а не «два строки» (§8.6)."""
+        """Род единицы (``m``/``f``/``n``): «две строки», а не «два строки» (§8, п. 6)."""
         ...
 
     def plural_index(self, value: int, forms: int) -> int:
@@ -42,13 +42,13 @@ class LocaleModule(Protocol):
         ...
 
     def date_phrase(self, day: int, month: int, year: int) -> str:
-        """Дата прописью (ТЗ §8.5)."""
+        """Дата прописью (ТЗ §8, п. 5)."""
         ...
 
 
 LOCALES: Mapping[str, LocaleModule] = {"ru": ru, "en": en}
 
-#: разделитель падежных форм в ``unit.*``; ``|`` занят ТЗ §8.4 — он запрещён в речи
+#: разделитель падежных форм в ``unit.*``; ``|`` занят ТЗ §8, п. 4 — он запрещён в речи
 PLURAL_SEP = ";"
 
 CATALOGS: Mapping[str, Mapping[str, str]] = {name: mod.MESSAGES for name, mod in LOCALES.items()}
@@ -128,7 +128,7 @@ class Translator:
         return f"{number} {forms[module.plural_index(value, len(forms))]}"
 
     def date(self, day: int, month: int, year: int) -> str:
-        """Дата прописью по правилам локали (ТЗ §8.5)."""
+        """Дата прописью по правилам локали (ТЗ §8, п. 5)."""
         return _module(self.locale).date_phrase(day, month, year)
 
 

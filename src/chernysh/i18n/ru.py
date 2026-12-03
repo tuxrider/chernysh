@@ -58,7 +58,7 @@ MESSAGES: dict[str, str] = {
     "tool.run_shell": "Выполняю команду {command}.",
     "tool.webfetch": "Открываю страницу {url}.",
     "tool.other": "Выполняю {name}.",
-    # --- §8.4—8.6: нормализация текста для речи (a11y/speakable.py) ---
+    # --- §8, п. 4–6: нормализация текста для речи (a11y/speakable.py) ---
     "speech.code_notice": "Фрагмент кода, {count}. Сказать полностью?",
     "speech.table_notice": "Таблица, {count}. Сказать полностью?",
     "speech.long_token": "длинный код",
@@ -259,7 +259,7 @@ MESSAGES: dict[str, str] = {
     "config.profile_missing": "Профиль {name} не найден в конфиге.",
 }
 
-# --- данные локали: числительные, падежи, даты (ТЗ §8.2, §8.5) ---
+# --- данные локали: числительные, падежи, даты (ТЗ §8.2, §8, п. 5) ---
 
 _UNITS = (
     "ноль",
@@ -293,7 +293,7 @@ _TENS = {
     8: "восемьдесят",
     9: "девяносто",
 }
-#: порядок слов в составном числительном (§8.5: «две тысячи двадцать четвёртого»)
+#: порядок слов в составном числительном (§8, п. 5: «две тысячи двадцать четвёртого»)
 _HUNDREDS = {
     1: "сто",
     2: "двести",
@@ -376,7 +376,7 @@ def num_words(value: int, *, capitalize: bool = False, gender: str = "m") -> str
         capitalize: большая буква — для чисел в начале предложения
             («Ответ готов. Пять предложений.»).
         gender: род единицы измерения — «две строки», «два шага»,
-            «одно предложение» (§8.6); ``m`` / ``f`` / ``n``.
+            «одно предложение» (§8, п. 6); ``m`` / ``f`` / ``n``.
     """
     words = _spelled(value, gender=gender)
     if capitalize and words:
@@ -384,7 +384,7 @@ def num_words(value: int, *, capitalize: bool = False, gender: str = "m") -> str
     return words
 
 
-#: род единиц измерения — числительное согласуется с последним разрядом (§8.6)
+#: род единиц измерения — числительное согласуется с последним разрядом (§8, п. 6)
 UNIT_GENDER = {"unit.line": "f", "unit.error": "f", "unit.second": "f", "unit.sentence": "n"}
 
 
@@ -411,7 +411,7 @@ def plural_index(value: int, forms: int) -> int:
 
 
 def date_phrase(day: int, month: int, year: int) -> str:
-    """Дата прописью (ТЗ §8.5).
+    """Дата прописью (ТЗ §8, п. 5).
 
     Example:
         >>> date_phrase(25, 3, 2024)

@@ -693,7 +693,7 @@ def export_name(session: Session | None, fmt: ExportFormat, *, when: str = "") -
 
 
 def clean_snippet(text: str) -> str:
-    """Снять разметку ``snippet()``: в речь и в файл она не годится (§8.4)."""
+    """Снять разметку ``snippet()``: в речь и в файл она не годится (§8, п. 4)."""
     return text.replace(SNIPPET_OPEN, "").replace(SNIPPET_CLOSE, "").strip()
 
 

@@ -671,7 +671,7 @@ class Chat:
         self._say(self.tr.t("chat.speech_now", mode=wanted))
 
     def _verbosity(self, args: tuple[str, ...]) -> None:
-        """/verbosity brief|normal|detailed — про латиницу и пути (§8.5).
+        """/verbosity brief|normal|detailed — про латиницу и пути (§8, п. 5).
 
         Слова — из ТЗ §5; «full» принимается как синоним «detailed», чтобы
         не заучивать четвёртое значение.

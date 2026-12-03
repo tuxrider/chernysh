@@ -1,4 +1,4 @@
-"""Golden-строки речи: сравнение буквально (ТЗ §8.2, §8.4, §4.4).
+"""Golden-строки речи: сравнение буквально (ТЗ §8.2, §8, п. 4, §4.4).
 
 Тест помечен ``golden``: он сверяет формулировки, а не поведение. Любая правка
 текста должна идти вместе с правкой ТЗ (ТЗ §17.11).
@@ -163,7 +163,7 @@ def test_numbers_above_twenty_stay_digits() -> None:
 
 @pytest.mark.parametrize("locale", sorted(CATALOGS))
 def test_spoken_strings_have_no_markdown_junk(locale: str) -> None:
-    # Arrange (§8.4: речь не содержит оформления, которое скринридер читает как мусор)
+    # Arrange (§8, п. 4: речь не содержит оформления, которое скринридер читает как мусор)
     tr = translator(locale)
 
     # Act / Assert
@@ -319,7 +319,7 @@ def test_spoken_log_is_clean_of_markdown(
     # Act
     heard = spoken(tmp_path, events, **options)
 
-    # Assert (§8.4: в речи нет оформления, которое скринридер читает как мусор)
+    # Assert (§8, п. 4: в речи нет оформления, которое скринридер читает как мусор)
     assert heard
     assert [line for line in heard if any(mark in line for mark in FORBIDDEN)] == []
 
@@ -391,7 +391,7 @@ def test_p1_step1_first_run_hint_reaches_the_voice(tmp_path: Path) -> None:
         source="answer",
     )
 
-    # Assert: реплика прошла через канал речи и не содержит знаков разметки (§8.4)
+    # Assert: реплика прошла через канал речи и не содержит знаков разметки (§8, п. 4)
     assert heard == [speakable(hint).text]
     assert not any(mark in heard[0] for mark in FORBIDDEN)
 
@@ -510,7 +510,7 @@ def test_p1_step9_export_text_is_speakable(tmp_path: Path) -> None:
     # Act: текст выгрузки озвучен через тот же канал, что и ответ (§8)
     heard = spoken(tmp_path, [Event(type="sentence", payload={"text": body, "index": 1})])
 
-    # Assert: ни разметки, ни секретов (§8.4); код и таблица заменены словами
+    # Assert: ни разметки, ни секретов (§8, п. 4); код и таблица заменены словами
     joined = " ".join(heard)
     assert not any(mark in joined for mark in FORBIDDEN)
     assert "ключ" not in joined.lower() and "SECRET" not in joined

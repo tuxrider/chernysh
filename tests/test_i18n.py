@@ -1,4 +1,4 @@
-"""Языковые примитивы i18n: падеж, род, дата, аббревиатуры (ТЗ §8.2, §8.5).
+"""Языковые примитивы i18n: падеж, род, дата, аббревиатуры (ТЗ §8.2, §8, п. 5).
 
 Логика речи не должна ветвиться по локали — она вызывает эти методы, а
 разницу знают модули локалей. Здесь проверяется именно контракт примитивов
@@ -24,7 +24,7 @@ def test_ru_plural_forms_follow_the_number() -> None:
 
 
 def test_ru_gender_follows_the_unit() -> None:
-    """Род единицы: «две ошибки», но «два шага» (§8.6)."""
+    """Род единицы: «две ошибки», но «два шага» (§8, п. 6)."""
     tr = translator("ru")
     assert tr.count("unit.error", 2) == "две ошибки"
     assert tr.count("unit.step", 2) == "два шага"
@@ -67,7 +67,7 @@ def test_neuter_unit_agrees_with_the_numeral() -> None:
 
 
 def test_ru_date_is_spelled_in_genitive_case() -> None:
-    """Дата прописью — ровно golden §8.5, без лишнего «года»."""
+    """Дата прописью — ровно golden §8, п. 5, без лишнего «года»."""
     assert translator("ru").date(25, 3, 2024) == (
         "двадцать пятого марта две тысячи двадцать четвёртого"
     )
@@ -80,7 +80,7 @@ def test_en_date_is_spelled_the_english_way() -> None:
 
 @pytest.mark.parametrize("locale", sorted(CATALOGS))
 def test_unit_forms_use_the_catalog_separator(locale: str) -> None:
-    """`|` занят ТЗ §8.4 (запрещён в речи), формы разделяются точкой с запятой."""
+    """`|` занят ТЗ §8, п. 4 (запрещён в речи), формы разделяются точкой с запятой."""
     for key, value in CATALOGS[locale].items():
         if key.startswith("unit."):
             assert PLURAL_SEP in value, key

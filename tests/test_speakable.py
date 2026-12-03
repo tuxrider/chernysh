@@ -1,7 +1,7 @@
 """ТЗ §8 правила 4–6: нормализация текста для канала речи.
 
-Покрывает удаление разметки (§8.4), пути/идентификаторы/даты/сокращения (§8.5)
-и вставки про код и таблицы (§8.6). Числа модуль не трогает — golden §8.2
+Покрывает удаление разметки (§8, п. 4), пути/идентификаторы/даты/сокращения (§8, п. 5)
+и вставки про код и таблицы (§8, п. 6). Числа модуль не трогает — golden §8.2
 говорит цифрами («Шаг 2.»), словами их даёт ``i18n`` (см. test_i18n.py).
 """
 
@@ -27,7 +27,7 @@ FENCE = "```"
 
 
 def test_golden_bold_arrow_inline_code() -> None:
-    """§8.4: «**Готово** → файл `src/app.py`» произносится без знаков."""
+    """§8, п. 4: «**Готово** → файл `src/app.py`» произносится без знаков."""
     assert speakable("**Готово** → файл `src/app.py`").text == "Готово стрелка файл src/app.py"
 
 
@@ -47,7 +47,7 @@ def test_emoji_and_variation_selector_are_gone() -> None:
 
 
 def test_inline_link_keeps_its_label() -> None:
-    """Ссылка произносится подписью: голый URL в речи — шум (§8.4)."""
+    """Ссылка произносится подписью: голый URL в речи — шум (§8, п. 4)."""
     assert speakable("См. [документацию](https://example.com/docs)").text == "Смотри документацию"
 
 
@@ -61,7 +61,7 @@ def test_numbers_stay_digits_because_core_uses_words() -> None:
 
 
 def test_thin_space_in_numbers_survives() -> None:
-    """§8.5: «числа с пробелами — как есть»."""
+    """§8, п. 5: «числа с пробелами — как есть»."""
     assert speakable("сумма 1 000 рублей").text == "сумма 1 000 рублей"
 
 
@@ -77,7 +77,7 @@ def test_thin_space_in_numbers_survives() -> None:
     ],
 )
 def test_absolute_paths_are_dictated(raw: str, expected: str) -> None:
-    """§8.5: «C, двоеточие, обратный слэш, Users, …»."""
+    """§8, п. 5: «C, двоеточие, обратный слэш, Users, …»."""
     assert speakable(raw).text == expected
 
 
@@ -126,7 +126,7 @@ def test_read_identifiers_is_locale_neutral(mode: str) -> None:
 
 
 def test_verbosity_brief_reads_only_the_file_name() -> None:
-    """§8.5/F8: brief — меньше слов, суть та же."""
+    """§8, п. 5/F8: brief — меньше слов, суть та же."""
     assert speakable("Отчёт в C:\\Users\\kol\\отчёт.pdf", verbosity="brief").text == (
         "Отчёт в отчёт.pdf"
     )
@@ -144,7 +144,7 @@ def test_acronyms_are_not_spelled_in_latin_only_text() -> None:
 
 
 def test_urls_are_decoded_and_not_taken_for_paths() -> None:
-    """§8.4: URL-кодировки разворачиваются, а ``s://`` не притворяется диском."""
+    """§8, п. 4: URL-кодировки разворачиваются, а ``s://`` не притворяется диском."""
     result = speakable("См. https://example.com/a%20b?q=1")
     assert result.text == "Смотри https://example.com/a b?q=1"
 
@@ -154,7 +154,7 @@ def test_url_tail_punctuation_is_not_swallowed() -> None:
 
 
 def test_long_hex_token_becomes_words() -> None:
-    """§8.4: хэш непроизносим — вместо него «длинный код»."""
+    """§8, п. 4: хэш непроизносим — вместо него «длинный код»."""
     digest = "8f3a1b2c3d4e5f60718293a4b5c6d7e8"
     result = speakable(f"Хэш: {digest} готов")
     assert digest not in result.text
@@ -167,7 +167,7 @@ def test_short_hex_stays_because_it_is_readable() -> None:
 
 
 def test_code_block_is_announced_and_kept_for_repeat() -> None:
-    """§8.6: вставка «Фрагмент кода…», тело — в blocks для F9/«да»."""
+    """§8, п. 6: вставка «Фрагмент кода…», тело — в blocks для F9/«да»."""
     text = f"{FENCE}python\nimport sys\nprint(sys.argv)\n{FENCE}"
     result = speakable(text)
     assert result.blocks == (
@@ -217,7 +217,7 @@ def test_several_blocks_keep_their_order_in_text() -> None:
 
 
 def test_abbreviations_expand_to_words() -> None:
-    """§8.5: TTS читает сокращения как написано — раскрываем словами."""
+    """§8, п. 5: TTS читает сокращения как написано — раскрываем словами."""
     assert speakable("См. рис. 4 в г. Калуга и т.д.").text == (
         "Смотри рисунок 4 в город Калуга и так далее"
     )
@@ -280,7 +280,7 @@ def test_str_and_text_are_the_same_string() -> None:
 
 @pytest.mark.parametrize("locale", ["ru", "en"])
 def test_speech_contains_no_forbidden_marks(locale: str) -> None:
-    """§8.4 (список FORBIDDEN из test_spoken_golden) — на любом грязном входе."""
+    """§8, п. 4 (список FORBIDDEN из test_spoken_golden) — на любом грязном входе."""
     dirty = (
         "# Заголовок\n\n**жирный** и `код`:\n- пункт\n• ещё\n| a | b |\n|---|---|\n| 1 | 2 |\n"
         "~~зачеркнуто~~ <b>html</b> [ссылка](http://x.io/a%20b) ![картинка](p.png) → 🚀\n"

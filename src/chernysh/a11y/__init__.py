@@ -4,7 +4,7 @@
 готовый текст и готовые события в очерёдность реплик.
 
 * :mod:`~chernysh.a11y.chunker` — поток ``delta`` → предложения (ТЗ §8.1);
-* :mod:`~chernysh.a11y.speakable` — текст → произносимая строка (§8.4–8.6);
+* :mod:`~chernysh.a11y.speakable` — текст → произносимая строка (§8, п. 4–6);
 * :mod:`~chernysh.a11y.announce` — очередь, приоритеты, barge-in, панель-источник
   и маппинг событий шины (§3, §8);
 * :mod:`~chernysh.a11y.backends` — по файлу на канал: NVDA, SAPI5, speechd,

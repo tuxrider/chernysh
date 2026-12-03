@@ -193,7 +193,7 @@ def plural_index(value: int, forms: int) -> int:
 
 
 def date_phrase(day: int, month: int, year: int) -> str:
-    """Дата как есть: TTS произносит ``March 25, 2024`` корректно (§8.5).
+    """Дата как есть: TTS произносит ``March 25, 2024`` корректно (§8, п. 5).
 
     Example:
         >>> date_phrase(25, 3, 2024)

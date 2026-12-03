@@ -91,6 +91,7 @@ MESSAGES: dict[str, str] = {
     "cli.request_cancelled": "Запрос отменён, частичный ответ сохранён.",
     "cli.ask_usage": "Укажите текст запроса или передайте его в stdin.",
     "cli.export.model": "Модель",
+    "cli.export.masked": "«скрыто»",
     # --- команды (ТЗ §5, §16 Ф0) ---
     "cmd.ask.text": "Текст запроса. Пусто — прочитать из stdin (для пайпов).",
     "cmd.ask.provider": "Имя профиля провайдера из конфига.",

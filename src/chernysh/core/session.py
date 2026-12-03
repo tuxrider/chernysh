@@ -24,7 +24,6 @@
 
 from __future__ import annotations
 
-import html
 import json
 import re
 import sqlite3
@@ -33,10 +32,12 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 from uuid import uuid4
 
 from chernysh import config
+from chernysh.core import export
+from chernysh.core.export import ExportFormat
 from chernysh.core.provider import Message, Role
 
 #: номер схемы; ``PRAGMA user_version`` доводится до него при открытии
@@ -54,8 +55,7 @@ CHARS_PER_TOKEN = 4
 #: запас при оценке токенов (§4.4: 20 %)
 TOKEN_MARGIN = 1.2
 
-#: формат экспорта (§6.3: .md с разметкой, .txt plain, .html читаемый)
-ExportFormat = Literal["md", "txt", "html"]
+#: формат выгрузки и сборщик файла живут в :mod:`chernysh.core.export` (§2)
 
 #: вид сообщения: обычный текст или прерванный черновик (§6.1)
 KIND_TEXT = "text"
@@ -595,20 +595,11 @@ class Sessions:
         return self._locale or config.load_settings().ui.locale
 
     def export(self, session_id: str, fmt: ExportFormat = "md") -> str:
-        """Собрать файл выгрузки (§6.3): md — с разметкой, txt — plain, html — с семантикой."""
+        """Собрать файл выгрузки (§6.3); сборщик — в :mod:`chernysh.core.export`."""
         session = self.get(session_id)
         if session is None:
             return ""
-        entries = self.entries(session_id)
-        match fmt:
-            case "md":
-                return _export_md(session, entries, self.locale)
-            case "txt":
-                return _export_txt(session, entries, self.locale)
-            case "html":
-                return _export_html(session, entries, self.locale)
-            case _:
-                raise ValueError(f"формат экспорта неизвестен: {fmt}")
+        return export.render(session, self.entries(session_id), fmt, self.locale)
 
     def save(
         self,
@@ -620,7 +611,7 @@ class Sessions:
         """Записать экспорт в ``chernysh-YYYY-MM-DD-HHMM.<fmt>`` (§6.2)."""
         target = Path(directory) if directory is not None else Path.cwd()
         target.mkdir(parents=True, exist_ok=True)
-        path = target / export_name(self.get(session_id), fmt)
+        path = target / export.filename(self.get(session_id), fmt)
         path.write_text(self.export(session_id, fmt), encoding="utf-8", newline="\n")
         return path
 
@@ -675,15 +666,8 @@ class Sessions:
 
 
 def export_name(session: Session | None, fmt: ExportFormat, *, when: str = "") -> str:
-    """Имя файла выгрузки: ``chernysh-YYYY-MM-DD-HHMM.<fmt>`` (§6.2)."""
-    stamp = when or (session.updated_at if session is not None else "") or now_iso()
-    try:
-        moment = datetime.fromisoformat(stamp)
-    except ValueError:
-        moment = datetime.now(UTC)
-    if moment.tzinfo is not None:
-        moment = moment.astimezone()
-    return f"chernysh-{moment:%Y-%m-%d-%H%M}.{fmt}"
+    """Имя файла выгрузки (§6.2) — тонкая обёртка :func:`chernysh.core.export.filename`."""
+    return export.filename(session, fmt, when=when)
 
 
 def clean_snippet(text: str) -> str:
@@ -766,102 +750,6 @@ def _escape_like(text: str) -> str:
 def _draft_title(text: str) -> str:
     """Заголовок из первой реплики: 60 символов, чтобы список не распирало."""
     return " ".join(text.split())[:60]
-
-
-def _labels(locale: str = "") -> tuple[str, str]:
-    """Названия ролей для файлов — из каталога локалей, не из кода (§17.5)."""
-    from chernysh.i18n import translator
-
-    tr = translator(locale or None)
-    return (
-        tr.t("cli.prompt").rstrip(" :"),
-        tr.t("cli.answer").rstrip(" :"),
-    )
-
-
-def _header(session: Session, locale: str = "") -> tuple[str, str, str]:
-    """``(заголовок файла, метка пользователя, метка ассистента)``."""
-    user, assistant = _labels(locale)
-    title = session.title or "Chernysh"
-    return f"{title} — {session.updated_at[:10]}".strip(" —"), user, assistant
-
-
-def _plain(text: str) -> str:
-    """Снять inline-разметку: ``.txt`` — обычный текст (§6.3)."""
-    out = text.strip()
-    for mark in ("**", "__", "~~", "`"):
-        out = out.replace(mark, "")
-    return out
-
-
-def _spoken(entries: Sequence[Entry]) -> Sequence[Entry]:
-    """Сообщения, которые идут в файл: служебный system-промпт — нет (§6.3)."""
-    return [entry for entry in entries if entry.role != "system"]
-
-
-def _model_note(session: Session, locale: str) -> str:
-    """Строка «модель: …» в файле — из каталога, не из кода (§17.5)."""
-    if not session.model:
-        return ""
-    from chernysh.i18n import translator
-
-    return f"{translator(locale or None).t('cli.export.model')}: {session.model}"
-
-
-def _export_md(session: Session, entries: Sequence[Entry], locale: str = "") -> str:
-    title, user, assistant = _header(session, locale)
-    lines = [f"# {title}", ""]
-    for entry in _spoken(entries):
-        who = user if entry.role == "user" else assistant
-        lines += [f"**{who}:**", "", entry.content.strip(), ""]
-    note = _model_note(session, locale)
-    if note:
-        lines += ["---", "", note, ""]
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _export_txt(session: Session, entries: Sequence[Entry], locale: str = "") -> str:
-    title, user, assistant = _header(session, locale)
-    lines = [title, ""]
-    for entry in _spoken(entries):
-        who = user if entry.role == "user" else assistant
-        lines += [f"{who}:", _plain(entry.content), ""]
-    note = _model_note(session, locale)
-    if note:
-        lines += [note, ""]
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _export_html(session: Session, entries: Sequence[Entry], locale: str = "") -> str:
-    title, user, assistant = _header(session, locale)
-    parts = [
-        "<!DOCTYPE html>",
-        f'<html lang="{locale or "ru"}">',
-        "<head>",
-        '<meta charset="utf-8">',
-        f"<title>{html.escape(title)}</title>",
-        "<style>",
-        "body{font:16px/1.5 system-ui;margin:2rem auto;max-width:46rem}",
-        "section{margin-block:1.5rem}",
-        "h2{font-size:1rem;margin:0;color:#444}",
-        "pre{white-space:pre-wrap;font:inherit;margin:.25rem 0 0}",
-        "</style>",
-        "</head>",
-        "<body>",
-        f"<h1>{html.escape(title)}</h1>",
-    ]
-    for entry in _spoken(entries):
-        who = user if entry.role == "user" else assistant
-        parts += [
-            "<section>",
-            f"<h2>{html.escape(who)}</h2>",
-            f"<pre>{html.escape(entry.content.strip())}</pre>",
-            "</section>",
-        ]
-    if session.model:
-        parts.append(f"<p>{html.escape(session.model)}</p>")
-    parts += ["</body>", "</html>", ""]
-    return "\n".join(parts)
 
 
 __all__ = [

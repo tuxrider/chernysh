@@ -1,8 +1,10 @@
 """Русский каталог (дефолтная локаль, ТЗ §1).
 
 Тексты §4.4 и §4.5 сохранены буквально — их проверяют golden-тесты
-(``tests/test_spoken_golden.py``). Числа передаются цифрами: перевод чисел в
-слова — задача ``a11y/speakable.py`` (Ф1), а не ядра (ТЗ §8.2, приложение B).
+(``tests/test_spoken_golden.py``). Числа в шаблонах передаются цифрами: слова до 20
+произносит вызывающая сторона через :func:`num_words` (ТЗ §8.2), а не ядро и не
+``a11y/speakable.py`` — иначе golden-строки §8.2 («Шаг 2. …», «через 12 секунд»)
+разошлись бы с речью.
 """
 
 MESSAGES: dict[str, str] = {
@@ -43,6 +45,29 @@ MESSAGES: dict[str, str] = {
     "speech.approval": "Требуется подтверждение. {title}: {detail}. Да, нет или объясни.",
     "speech.panel_summary": "Панель {pane}. {summary}",
     "speech.panel_empty": "Панель {pane} пуста.",
+    # --- §8.4—8.6: нормализация текста для речи (a11y/speakable.py) ---
+    "speech.code_notice": "Фрагмент кода, {count}. Сказать полностью?",
+    "speech.table_notice": "Таблица, {count}. Сказать полностью?",
+    "speech.long_token": "длинный код",
+    "speech.latin_word": "латинское слово {token}",
+    "sym.colon": "двоеточие",
+    "sym.slash": "слэш",
+    "sym.backslash": "обратный слэш",
+    "sym.tilde": "тильда",
+    "sym.arrow": "стрелка",
+    "unit.line": "строка;строки;строк",
+    "unit.sentence": "предложение;предложения;предложений",
+    "unit.step": "шаг;шага;шагов",
+    "unit.error": "ошибка;ошибки;ошибок",
+    "unit.second": "секунда;секунды;секунд",
+    "abbr.td": "так далее",
+    "abbr.tp": "тому подобное",
+    "abbr.sm": "смотри",
+    "abbr.ris": "рисунок",
+    "abbr.g": "город",
+    "abbr.ul": "улица",
+    "abbr.dr": "другие",
+    "abbr.rub": "рублей",
     # --- CLI line-mode (ТЗ §11) ---
     "cli.prompt": "Вы: ",
     "cli.answer": "Ассистент: ",
@@ -117,3 +142,213 @@ MESSAGES: dict[str, str] = {
     "config.masked": "скрыто",
     "config.profile_missing": "Профиль {name} не найден в конфиге.",
 }
+
+# --- данные локали: числительные, падежи, даты (ТЗ §8.2, §8.5) ---
+
+_UNITS = (
+    "ноль",
+    "один",
+    "два",
+    "три",
+    "четыре",
+    "пять",
+    "шесть",
+    "семь",
+    "восемь",
+    "девять",
+    "десять",
+    "одиннадцать",
+    "двенадцать",
+    "тринадцать",
+    "четырнадцать",
+    "пятнадцать",
+    "шестнадцать",
+    "семнадцать",
+    "восемнадцать",
+    "девятнадцать",
+)
+_TENS = {
+    2: "двадцать",
+    3: "тридцать",
+    4: "сорок",
+    5: "пятьдесят",
+    6: "шестьдесят",
+    7: "семьдесят",
+    8: "восемьдесят",
+    9: "девяносто",
+}
+#: порядок слов в составном числительном (§8.5: «две тысячи двадцать четвёртого»)
+_HUNDREDS = {
+    1: "сто",
+    2: "двести",
+    3: "триста",
+    4: "четыреста",
+    5: "пятьсот",
+    6: "шестьсот",
+    7: "семьсот",
+    8: "восемьсот",
+    9: "девятьсот",
+}
+_THOUSANDS = {1: "тысяча", 2: "две тысячи", 3: "три тысячи", 4: "четыре тысячи"}
+#: родительный падеж порядковых: даты читаются «какого числа»
+_UNIT_ORD = {
+    1: "первого",
+    2: "второго",
+    3: "третьего",
+    4: "четвёртого",
+    5: "пятого",
+    6: "шестого",
+    7: "седьмого",
+    8: "восьмого",
+    9: "девятого",
+}
+_TEEN_ORD = {
+    0: "нуля",
+    1: "одиннадцатого",
+    2: "двенадцатого",
+    3: "тринадцатого",
+    4: "четырнадцатого",
+    5: "пятнадцатого",
+    6: "шестнадцатого",
+    7: "семнадцатого",
+    8: "восемнадцатого",
+    9: "девятнадцатого",
+}
+_TENS_ORD = {
+    2: "двадцатого",
+    3: "тридцатого",
+    4: "сорокового",
+    5: "пятидесятого",
+    6: "шестидесятого",
+    7: "семидесятого",
+    8: "восьмидесятого",
+    9: "девяностого",
+}
+_HUNDREDS_ORD = {
+    1: "сотого",
+    2: "двухсотого",
+    3: "трёхсотого",
+    4: "четырёхсотого",
+    5: "пятисотого",
+    6: "шестисотого",
+    7: "семисотого",
+    8: "восьмисотого",
+    9: "девятисотого",
+}
+#: месяцы в родительном падеже — «пятого мая»
+MONTHS = (
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
+
+
+def num_words(value: int, *, capitalize: bool = False, gender: str = "m") -> str:
+    """Число словами до 20, дальше цифрами (ТЗ §8.2, приложение B).
+
+    Args:
+        value: число.
+        capitalize: большая буква — для чисел в начале предложения
+            («Ответ готов. Пять предложений.»).
+        gender: род единицы измерения — «две строки», «два шага»,
+            «одно предложение» (§8.6); ``m`` / ``f`` / ``n``.
+    """
+    words = _spelled(value, gender=gender)
+    if capitalize and words:
+        words = words[0].upper() + words[1:]
+    return words
+
+
+#: род единиц измерения — числительное согласуется с последним разрядом (§8.6)
+UNIT_GENDER = {"unit.line": "f", "unit.error": "f", "unit.second": "f", "unit.sentence": "n"}
+
+
+def unit_gender(key: str) -> str:
+    """Род единицы: ``f`` — «одна строка», ``n`` — «одно предложение»."""
+    return UNIT_GENDER.get(key, "m")
+
+
+def plural_index(value: int, forms: int) -> int:
+    """Индекс формы числительного: «одна строка», «две строки», «пять строк».
+
+    Args:
+        value: число.
+        forms: сколько форм в каталоге — для ``ru`` их три.
+    """
+    if forms != 3:
+        return 0 if value == 1 and forms == 2 else min(1, forms - 1)
+    mod10, mod100 = value % 10, value % 100
+    if mod10 == 1 and mod100 != 11:
+        return 0
+    if 2 <= mod10 <= 4 and not 12 <= mod100 <= 14:
+        return 1
+    return 2
+
+
+def date_phrase(day: int, month: int, year: int) -> str:
+    """Дата прописью (ТЗ §8.5).
+
+    Example:
+        >>> date_phrase(25, 3, 2024)
+        'двадцать пятого марта две тысячи двадцать четвёртого'
+
+    Год ровно ``2000`` даёт «две тысячи» без порядкового — форма «двухтысячного
+    года» в ТЗ не задана (§19).
+
+    Args:
+        day: день, 1—31.
+        month: месяц, 1—12.
+        year: год.
+    """
+    return f"{_ordinal_genitive(day)} {MONTHS[month - 1]} {_year_phrase(year)}"
+
+
+def _year_phrase(year: int) -> str:
+    thousands, rest = divmod(year, 1000)
+    hundreds, tail = divmod(rest, 100)
+    parts: list[str] = []
+    if thousands:
+        parts.append(_THOUSANDS.get(thousands, str(thousands)))
+    if hundreds:
+        # в составном числительном склоняется последнее слово: «тысяча девятьсот
+        # восемьдесят пятого»; если хвоста нет — склоняем сотни
+        parts.append(_HUNDREDS[hundreds] if tail else _HUNDREDS_ORD[hundreds])
+    if tail:
+        parts.append(_ordinal_genitive(tail))
+    return " ".join(parts)
+
+
+def _ordinal_genitive(value: int) -> str:
+    if value < 10:
+        return _UNIT_ORD[value]
+    if value < 20:
+        return _TEEN_ORD[value - 10]
+    tens, unit = divmod(value, 10)
+    if unit:
+        return f"{_TENS[tens]} {_UNIT_ORD[unit]}"
+    return _TENS_ORD[tens]
+
+
+_ONE = {"m": "один", "f": "одна", "n": "одно"}
+_TWO = {"m": "два", "f": "две", "n": "два"}
+
+
+def _spelled(value: int, *, gender: str = "m") -> str:
+    if 0 <= value <= 19:
+        if value in (1, 2):
+            return (_ONE if value == 1 else _TWO)[gender]
+        return _UNITS[value]
+    if 20 <= value <= 99:
+        tens, unit = divmod(value, 10)
+        word = _TENS[tens]
+        return f"{word} {_spelled(unit, gender=gender)}" if unit else word
+    return str(value)

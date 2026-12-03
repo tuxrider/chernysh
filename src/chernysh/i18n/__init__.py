@@ -5,43 +5,57 @@
 (текущая локаль, «синглтон перевода»): переводчик создаётся в composition root
 из конфига и передаётся в ядро явно — так golden-тесты речи (§8.2) собирают
 оба каталога без сброса глобалов между тестами.
+
+Зависящие от языка *данные* — числительные, падежные формы, даты (§8.2, §8.5) —
+живут в модулях локалей, а не в логике: ``a11y/speakable.py`` вызывает
+:meth:`Translator.date` и :meth:`Translator.count` вместо ветвления
+«если локаль русская». Протокол :class:`LocaleModule` описывает этот контракт,
+чтобы ``mypy --strict`` ловил недостающую функцию в новой локали.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from . import en, ru
 
-CATALOGS: Mapping[str, Mapping[str, str]] = {"ru": ru.MESSAGES, "en": en.MESSAGES}
-
 DEFAULT_LOCALE = "ru"
 
-_UNITS = (
-    "ноль",
-    "один",
-    "два",
-    "три",
-    "четыре",
-    "пять",
-    "шесть",
-    "семь",
-    "восемь",
-    "девять",
-    "десять",
-    "одиннадцать",
-    "двенадцать",
-    "тринадцать",
-    "четырнадцать",
-    "пятнадцать",
-    "шестнадцать",
-    "семнадцать",
-    "восемнадцать",
-    "девятнадцать",
-)
-_TENS = {"2": "двадцать", "3": "тридцать", "4": "сорок", "5": "пятьдесят", "6": "шестьдесят"}
+
+class LocaleModule(Protocol):
+    """Минимум локали: словарь строк + то, для чего словаря мало."""
+
+    MESSAGES: dict[str, str]
+
+    def num_words(self, value: int, *, capitalize: bool = False, gender: str = "m") -> str:
+        """Число так, как его принято произносить в этой локали (§8.2)."""
+        ...
+
+    def unit_gender(self, key: str) -> str:
+        """Род единицы (``m``/``f``/``n``): «две строки», а не «два строки» (§8.6)."""
+        ...
+
+    def plural_index(self, value: int, forms: int) -> int:
+        """Индекс формы множественного числа среди ``forms`` вариантов."""
+        ...
+
+    def date_phrase(self, day: int, month: int, year: int) -> str:
+        """Дата прописью (ТЗ §8.5)."""
+        ...
+
+
+LOCALES: Mapping[str, LocaleModule] = {"ru": ru, "en": en}
+
+#: разделитель падежных форм в ``unit.*``; ``|`` занят ТЗ §8.4 — он запрещён в речи
+PLURAL_SEP = ";"
+
+CATALOGS: Mapping[str, Mapping[str, str]] = {name: mod.MESSAGES for name, mod in LOCALES.items()}
+
+
+def _module(locale: str) -> LocaleModule:
+    return LOCALES.get(locale, LOCALES[DEFAULT_LOCALE])
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +94,41 @@ class Translator:
             return ""
         return self.t(key, **kwargs)
 
+    def num(self, value: int, *, capitalize: bool = False, gender: str = "m") -> str:
+        """Число словами там, где локаль этого требует (ТЗ §8.2).
+
+        Args:
+            value: число.
+            capitalize: большая буква первой формы.
+            gender: согласование с родом единицы измерения.
+        """
+        return _module(self.locale).num_words(value, capitalize=capitalize, gender=gender)
+
+    def count(self, key: str, value: int, *, capitalize: bool = False) -> str:
+        """«четыре строки» / «два шага» — число с формой падежа и родом.
+
+        Args:
+            key: каталожный ключ вида ``unit.line`` со значениями
+                ``строка;строки;строк`` (формы разделяются :data:`PLURAL_SEP`).
+            value: число.
+            capitalize: большая буква первой формы — для начала предложения
+                («Пять предложений.»).
+
+        Returns:
+            Готовую фразу; неизвестный ключ отдаёт только число.
+        """
+        raw = self.catalog().get(key) or CATALOGS[DEFAULT_LOCALE].get(key)
+        module = _module(self.locale)
+        number = self.num(value, capitalize=capitalize, gender=module.unit_gender(key))
+        if raw is None:
+            return number
+        forms = raw.split(PLURAL_SEP)
+        return f"{number} {forms[module.plural_index(value, len(forms))]}"
+
+    def date(self, day: int, month: int, year: int) -> str:
+        """Дата прописью по правилам локали (ТЗ §8.5)."""
+        return _module(self.locale).date_phrase(day, month, year)
+
 
 def translator(locale: str | None = None) -> Translator:
     """Фабрика: неизвестная локаль молча падает на ``ru`` (ТЗ §1)."""
@@ -92,30 +141,21 @@ def available() -> tuple[str, ...]:
 
 
 def num_words(value: int, *, capitalize: bool = False) -> str:
-    """Число словами до 20, дальше цифрами (ТЗ §8.2, приложение B).
+    """Число словами по дефолтной локали — см. :meth:`Translator.num`.
 
-    Используется каналом речи в Ф1; в ``Event.payload`` ядро кладёт цифры.
-
-    Args:
-        value: число.
-        capitalize: большая буква — для чисел в начале предложения
-            («Ответ готов. Пять предложений.»).
+    Ядро кладёт в ``Event.payload`` цифры; произносит речь (ТЗ §8.2).
     """
-    words = _spelled(value)
-    if capitalize and words:
-        words = words[0].upper() + words[1:]
-    return words
+    return ru.num_words(value, capitalize=capitalize)
 
 
-def _spelled(value: int) -> str:
-    if 0 <= value <= 19:
-        return _UNITS[value]
-    if 20 <= value <= 69:
-        tens, unit = divmod(value, 10)
-        word = _TENS.get(str(tens))
-        if word is not None:
-            return f"{word} {_UNITS[unit]}".rstrip() if unit else word
-    return str(value)
-
-
-__all__ = ["CATALOGS", "DEFAULT_LOCALE", "Translator", "available", "num_words", "translator"]
+__all__ = [
+    "CATALOGS",
+    "DEFAULT_LOCALE",
+    "LOCALES",
+    "PLURAL_SEP",
+    "LocaleModule",
+    "Translator",
+    "available",
+    "num_words",
+    "translator",
+]

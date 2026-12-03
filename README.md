@@ -22,7 +22,7 @@ OpenAI-совместимый, проба возможностей, `chernysh as
 
 ```sh
 uv sync                                   # зависимости, Python 3.12
-uv run chernysh doctor                     # диагностика: конфиг, CA, keyring, токен
+uv run chernysh doctor                     # диагностика: конфиг, CA, keyring, речь, история
 uv run chernysh config set-key --profile gigachat   # ключ авторизации, ввод без эха
 uv run chernysh chat                       # диалог: Enter — отправить, Ctrl+C — стоп
 uv run chernysh chat --speech on           # то же, с озвучкой ответа

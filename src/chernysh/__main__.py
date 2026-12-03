@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import getpass
 import platform
+import sqlite3
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -24,23 +25,28 @@ import httpx
 import typer
 
 from . import __version__
+from .a11y.announce import pick_backend
+from .a11y.backends.base import BackendUnavailable
 from .config import (
     GIGACHAT_API_BASE,
     ProviderProfile,
     Settings,
     config_path,
+    data_db_path,
     get_secret,
     init_config,
     keyring_available,
     load_settings,
     resolve_ca_bundle,
     set_secret,
+    speech_log_path,
     verify_paths_writable,
 )
 from .core.capabilities import ProbeResult, probe
 from .core.events import spoken_for
 from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
+from .core.session import Sessions
 from .i18n import Translator, translator
 
 app = typer.Typer(
@@ -143,6 +149,8 @@ async def _doctor(settings: Settings, tr: Translator, do_probe: bool) -> list[Ro
         _keyring_row(tr),
     ]
     rows.append(_sandbox_row(settings, tr))
+    rows.append(_speech_row(settings, tr))
+    rows.append(_storage_row(tr))
     name = settings.active_name()
     try:
         profile = settings.profile(name)
@@ -159,6 +167,56 @@ async def _doctor(settings: Settings, tr: Translator, do_probe: bool) -> list[Ro
     rows.extend(await _connection_rows(registry, name, profile, tr, do_probe))
     await registry.aclose()
     return rows
+
+
+SPEECH_LABEL_KEYS = {
+    "nvda": "doctor.backend.nvda",
+    "sapi": "doctor.backend.sapi",
+    "speechd": "doctor.backend.speechd",
+    "player": "doctor.backend.player",
+    "log": "doctor.backend.log",
+}
+
+
+def _speech_row(settings: Settings, tr: Translator) -> Row:
+    """Кто говорит и каким каналом (§5 требует этой строки в отчёте).
+
+    ``sr`` — речи нет намеренно, это не поломка; краснеет строка только
+    когда выбран ``tts``, а бэкенд не поднялся (§8).
+    """
+    if settings.speech.source == "sr":
+        return Row(tr.t("doctor.speech"), tr.t("doctor.speech_sr"))
+    if settings.speech.source == "off":
+        return Row(tr.t("doctor.speech"), tr.t("doctor.speech_off"))
+    try:
+        backend = pick_backend(
+            override=settings.speech.backend,
+            log_path=speech_log_path(),
+            rate=settings.speech.rate,
+        )
+    except BackendUnavailable as exc:
+        return Row(tr.t("doctor.speech"), tr.t("doctor.speech_unavailable", reason=str(exc)), False)
+    label = tr.t(SPEECH_LABEL_KEYS.get(backend.name, "doctor.backend.unknown"), name=backend.name)
+    with contextlib.suppress(Exception):
+        backend.close()
+    return Row(tr.t("doctor.speech"), tr.t("doctor.speech_channel", label=label))
+
+
+def _storage_row(tr: Translator) -> Row:
+    """Состояние истории: файл открывается, схема жива (§5, §6.3)."""
+    path = data_db_path()
+    if not path.exists():
+        return Row(tr.t("doctor.storage"), f"{path} — {tr.t('doctor.storage_empty')}")
+    try:
+        with Sessions(path) as store:
+            value = tr.t("doctor.storage_ok", v=store.version, n=store.message_count)
+    except (OSError, sqlite3.Error) as exc:
+        return Row(
+            tr.t("doctor.storage"),
+            f"{path} — {tr.t('doctor.storage_fail', reason=str(exc))}",
+            False,
+        )
+    return Row(tr.t("doctor.storage"), f"{path} — {value}")
 
 
 def _base_row(tr: Translator) -> Row:

@@ -163,8 +163,79 @@ def test_doctor_covers_required_checks(runner: CliRunner, app_config: Path) -> N
         "Keyring:",
         "Активный профиль:",
         "Доступность адреса:",
+        "Речь:",
+        "История:",
     ):
         assert any(line.startswith(label) for line in result.stdout.splitlines()), label
+
+
+def test_doctor_says_the_screen_reader_speaks_by_default(
+    runner: CliRunner, app_config: Path
+) -> None:
+    # Act: ``source`` по умолчанию ``sr`` — терминал уже читает скринридер (§11)
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert
+    assert "Речь: читает экран" in result.stdout
+
+
+def test_doctor_names_the_speech_channel(runner: CliRunner, app_config: Path) -> None:
+    # Arrange: ``tts`` на журнальном канале — речь говорит сама и её видно (§5, ADR-0011)
+    app_config.write_text(
+        CONFIG + '\n[speech]\nsource = "tts"\nbackend = "log"\n', encoding="utf-8"
+    )
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: канал назван, а не помечен как непроверяемый
+    assert "Речь: говорит Chernysh: журнал speech.log" in result.stdout
+    assert "не проверяет" not in result.stdout
+
+
+def test_doctor_fails_when_the_named_channel_is_absent(runner: CliRunner, app_config: Path) -> None:
+    # Arrange: канал, которого в этой системе нет (§8: переопределение честное)
+    app_config.write_text(
+        CONFIG + '\n[speech]\nsource = "tts"\nbackend = "speechd"\n', encoding="utf-8"
+    )
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert
+    assert "нет доступного канала речи" in result.stdout
+    assert "Traceback" not in result.stdout
+
+
+def test_doctor_reports_history_contents(runner: CliRunner, app_config: Path) -> None:
+    # Arrange
+    with Sessions(data_db_path()) as store:
+        store.append("s1", "user", "Привет")
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: состояние sqlite названо числами (§5)
+    assert "История:" in result.stdout
+    assert "сообщений 1" in result.stdout
+
+
+def test_doctor_reports_broken_history_without_traceback(
+    runner: CliRunner, app_config: Path
+) -> None:
+    # Arrange: файл истории испорчен
+    path = data_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"ne database")
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert: честная строка и ненулевой код, без трейсбека (§5, §17.6)
+    assert "История:" in result.stdout
+    assert "не читается" in result.stdout
+    assert result.exit_code == 1
+    assert "Traceback" not in result.stdout
 
 
 def test_config_show_never_prints_secret(

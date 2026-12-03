@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -286,6 +287,28 @@ def test_generator_reports_no_drift() -> None:
 
     # Assert
     assert result.returncode == 0, result.stderr
+
+
+def test_generator_status_survives_an_oem_console() -> None:
+    """Кодовая страница консоли не превращает статус в кракозябры (ТЗ §11, §16)."""
+
+    # Arrange: PYTHONIOENCODING имитирует OEM-страницу Windows до `reconfigure`
+    root = Path(__file__).resolve().parents[1]
+    script = root / "scripts" / "gen_keys.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "cp1251"},
+        check=False,
+    )
+
+    # Act / Assert: байты вывода — валидная кириллица, без `\ufffd`
+    assert "\ufffd" not in result.stdout, result.stdout
+    assert "готово" in result.stdout, result.stdout
 
 
 def test_binding_of_action_is_found_by_name() -> None:

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
@@ -23,8 +24,19 @@ from chernysh.a11y.keys import markdown
 DOC = Path(__file__).resolve().parents[1] / "docs" / "keys.md"
 
 
+def _utf8_stdout() -> None:
+    """Просим UTF-8 у консоли: без этого статус по-русски — кракозябры (ТЗ §11).
+
+    Windows по умолчанию отдаёт OEM-страницу, а §16 требует кириллицу без
+    mojibake в любом выводе программы, включая скрипты сборки документов.
+    """
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Сгенерировать или проверить ``docs/keys.md``; код возврата — для CI."""
+    _utf8_stdout()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--check",
@@ -40,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     DOC.write_text(want, encoding="utf-8", newline="\n")
-    print(f"{DOC.as_posix}: готово, {len(want.splitlines())} строк")
+    print(f"{DOC.as_posix()}: готово, {len(want.splitlines())} строк")
     return 0
 
 

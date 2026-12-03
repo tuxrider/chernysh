@@ -39,7 +39,7 @@ MESSAGES: dict[str, str] = {
     # --- §8.2: golden-строки ---
     "speech.request_sending": "Отправляю запрос.",
     "speech.tool_step": "Шаг {step}. {action}",
-    "speech.done": "Ответ готов. {count} предложений.",
+    "speech.done": "Ответ готов. {count}.",
     "speech.cancelled": "Остановлено.",
     "speech.denied": "Действие отменено.",
     "speech.approval": "Требуется подтверждение. {title}: {detail}. Да, нет или объясни.",
@@ -372,7 +372,7 @@ def num_words(value: int, *, capitalize: bool = False, gender: str = "m") -> str
     """Число словами до 20, дальше цифрами (ТЗ §8.2, приложение B).
 
     Args:
-        value: число.
+        value: число; 21 и выше остаётся цифрами — произносит это TTS.
         capitalize: большая буква — для чисел в начале предложения
             («Ответ готов. Пять предложений.»).
         gender: род единицы измерения — «две строки», «два шага»,
@@ -463,8 +463,8 @@ def _spelled(value: int, *, gender: str = "m") -> str:
         if value in (1, 2):
             return (_ONE if value == 1 else _TWO)[gender]
         return _UNITS[value]
-    if 20 <= value <= 99:
-        tens, unit = divmod(value, 10)
-        word = _TENS[tens]
-        return f"{word} {_spelled(unit, gender=gender)}" if unit else word
+    if value == 20:
+        return _TENS[2]
+    # Дальше — цифры: §8.2 требует слов только до 20, а TTS-бэкенд не должен
+    # угадывать числительные (падежная форма единицы при этом остаётся).
     return str(value)

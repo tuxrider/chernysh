@@ -486,7 +486,9 @@ class EventSpeaker:
         return None
 
     def _done(self, payload: Mapping[str, object]) -> str:
-        count = self._tr.num(_num(payload.get("sentences")), capitalize=True)
+        # Число и падеж согласует локаль: «два предложения», «пять предложений»
+        # (§8.2), поэтому фраза собирается из `unit.sentence`, а не из цифры.
+        count = self._tr.count("unit.sentence", _num(payload.get("sentences")), capitalize=True)
         return self._tr.t("speech.done", count=count)
 
     def _approval(self, payload: Mapping[str, object]) -> str:

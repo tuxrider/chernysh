@@ -20,7 +20,7 @@ def test_ru_plural_forms_follow_the_number() -> None:
     assert tr.count("unit.line", 4) == "четыре строки"
     assert tr.count("unit.line", 5) == "пять строк"
     assert tr.count("unit.line", 11) == "одиннадцать строк"
-    assert tr.count("unit.line", 21) == "двадцать одна строка"
+    assert tr.count("unit.line", 21) == "21 строка"
 
 
 def test_ru_gender_follows_the_unit() -> None:
@@ -35,7 +35,7 @@ def test_ru_number_caps_for_a_sentence_start() -> None:
     """Число в начале фразы — с большой буквы (§8.2: «Пять предложений.»)."""
     tr = translator("ru")
     assert tr.count("unit.line", 4, capitalize=True) == "Четыре строки"
-    assert tr.count("unit.sentence", 21, capitalize=True) == "Двадцать одно предложение"
+    assert tr.count("unit.sentence", 21, capitalize=True) == "21 предложение"
 
 
 def test_en_counts_with_digits_and_no_gender() -> None:
@@ -51,9 +51,10 @@ def test_unknown_unit_key_degrades_to_a_bare_number() -> None:
 
 
 def test_large_numbers_stay_digits_but_keep_the_case_form() -> None:
-    """Слова нужны до 99, дальше цифры — но падеж обязателен (§8.2)."""
+    """Слова нужны до 20 (§8.2), дальше цифры — но падеж обязателен."""
     tr = translator("ru")
-    assert tr.count("unit.line", 40) == "сорок строк"
+    assert tr.count("unit.line", 20) == "двадцать строк"
+    assert tr.count("unit.line", 40) == "40 строк"
     assert tr.count("unit.line", 100) == "100 строк"
     assert tr.count("unit.line", 101) == "101 строка"
 

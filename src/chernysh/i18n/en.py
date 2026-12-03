@@ -20,7 +20,7 @@ MESSAGES: dict[str, str] = {
     "cap.degraded.tools": "The model has no tool support. Working in dialog mode.",
     "cap.degraded.stream": "The model answers in full, please wait.",
     "speech.request_sending": "Sending request.",
-    "speech.done": "Answer ready. {count} sentences.",
+    "speech.done": "Answer ready. {count}.",
     "speech.tool_step": "Step {step}. {action}",
     "speech.approval": "Confirmation needed. {title}: {detail}. Yes, no, or explain.",
     "speech.panel_summary": "Panel {pane}. {summary}",

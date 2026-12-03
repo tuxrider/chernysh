@@ -91,12 +91,22 @@ def test_golden_phrase_is_literal(
     assert spoken == expected
 
 
-def test_speech_done_counts_sentences_in_words(tr: Translator) -> None:
-    # Act: ядро кладёт цифру, речь произносит слово (ТЗ §8.2 — «Пять предложений.»)
-    spoken = tr.t("speech.done", count=num_words(5, capitalize=True))
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1, "Ответ готов. Одно предложение."),
+        (2, "Ответ готов. Два предложения."),
+        (5, "Ответ готов. Пять предложений."),
+        (20, "Ответ готов. Двадцать предложений."),
+        (21, "Ответ готов. 21 предложение."),
+    ],
+)
+def test_speech_done_counts_sentences_in_words(tr: Translator, value: int, expected: str) -> None:
+    # Act: ядро кладёт цифру, а речь согласует числительное и падеж (ТЗ §8.2)
+    spoken = tr.t("speech.done", count=tr.count("unit.sentence", value, capitalize=True))
 
-    # Assert
-    assert spoken == "Ответ готов. Пять предложений."
+    # Assert: golden-строка из §8.2 — это строка каталога плюс форма единицы
+    assert spoken == expected
 
 
 def test_speech_tool_step_is_numbered(tr: Translator) -> None:
@@ -143,8 +153,8 @@ def test_speech_panel_empty(tr: Translator) -> None:
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [(0, "ноль"), (5, "пять"), (12, "двенадцать"), (20, "двадцать"), (34, "тридцать четыре")],
-    ids=["zero", "five", "twelve", "twenty", "thirty-four"],
+    [(0, "ноль"), (5, "пять"), (12, "двенадцать"), (20, "двадцать"), (34, "34")],
+    ids=["zero", "five", "twelve", "twenty", "beyond-twenty"],
 )
 def test_numbers_are_spelled_up_to_twenty(value: int, expected: str) -> None:
     # Act / Assert (§8.2: словами до 20, дальше цифрами)

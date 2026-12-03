@@ -42,7 +42,7 @@ from .config import (
     speech_log_path,
     verify_paths_writable,
 )
-from .core.capabilities import ProbeResult, probe
+from .core.capabilities import CapabilitiesCache, ProbeResult, SettingCache, probe
 from .core.events import spoken_for
 from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
@@ -140,6 +140,40 @@ def _read_stdin() -> str:
 # --- doctor -----------------------------------------------------------------
 
 
+@dataclass(slots=True)
+class History:
+    """Открытая история вместе с тем, что узнали при открытии (§5, §6.3)."""
+
+    store: Sessions | None
+    reason: str = ""
+    existed: bool = True
+
+    @classmethod
+    def open(cls) -> History:
+        """Поднять ``data.db``; отсутствие файла — не поломка, а пустота."""
+        path = data_db_path()
+        existed = path.exists()
+        try:
+            return cls(Sessions(path), existed=existed)
+        except (OSError, sqlite3.Error) as exc:
+            return cls(None, reason=str(exc), existed=existed)
+
+    def row(self, tr: Translator) -> Row:
+        """Строка отчёта: схема и число записей, либо причина отказа."""
+        path = data_db_path()
+        store = self.store
+        if store is None:
+            return Row(
+                tr.t("doctor.storage"),
+                f"{path} — {tr.t('doctor.storage_fail', reason=self.reason)}",
+                False,
+            )
+        if not self.existed:
+            return Row(tr.t("doctor.storage"), f"{path} — {tr.t('doctor.storage_empty')}")
+        value = tr.t("doctor.storage_ok", v=store.version, n=store.message_count)
+        return Row(tr.t("doctor.storage"), f"{path} — {value}")
+
+
 @app.command()
 def doctor(
     probe_capabilities: bool = typer.Option(
@@ -148,14 +182,21 @@ def doctor(
 ) -> None:
     """Диагностика: конфиг, CA, keyring, токен, доступность, возможности (§5)."""
     settings, tr = _context()
-    rows = asyncio.run(_doctor(settings, tr, probe_capabilities))
+    history = History.open()
+    try:
+        rows = asyncio.run(_doctor(settings, tr, probe_capabilities, history))
+    finally:
+        if history.store is not None:
+            history.store.close()
     _emit(tr.t("doctor.title"))
     for row in rows:
         _emit(f"{row.label}: {row.value}")
     raise typer.Exit(EXIT_OK if all(row.ok for row in rows) else EXIT_FAIL)
 
 
-async def _doctor(settings: Settings, tr: Translator, do_probe: bool) -> list[Row]:
+async def _doctor(
+    settings: Settings, tr: Translator, do_probe: bool, history: History
+) -> list[Row]:
     rows = [
         Row(tr.t("doctor.version"), __version__),
         _base_row(tr),
@@ -165,14 +206,16 @@ async def _doctor(settings: Settings, tr: Translator, do_probe: bool) -> list[Ro
     ]
     rows.append(_sandbox_row(settings, tr))
     rows.append(_speech_row(settings, tr))
-    rows.append(_storage_row(tr))
+    rows.append(history.row(tr))
     name = settings.active_name()
     try:
         profile = settings.profile(name)
     except KeyError:
         missing = tr.t("config.profile_missing", name=name)
         return [*rows, Row(tr.t("doctor.profile"), missing, False)]
-    registry = ProviderRegistry(settings)
+    # кэш пробы живёт в той же базе: сутки из §4.4 должны переживать перезапуск
+    cache = SettingCache(history.store) if history.store is not None else None
+    registry = ProviderRegistry(settings, cache=cache)
     rows.append(Row(tr.t("doctor.profile"), f"{name} ({profile.kind})"))
     # CA нужен только GigaChat: ngw.devices.sberbank.ru и api.giga.chat идут
     # с корнем Минцифры, которого нет ни в certifi, ни в системном store (ADR-0004)
@@ -215,23 +258,6 @@ def _speech_row(settings: Settings, tr: Translator) -> Row:
     with contextlib.suppress(Exception):
         backend.close()
     return Row(tr.t("doctor.speech"), tr.t("doctor.speech_channel", label=label))
-
-
-def _storage_row(tr: Translator) -> Row:
-    """Состояние истории: файл открывается, схема жива (§5, §6.3)."""
-    path = data_db_path()
-    if not path.exists():
-        return Row(tr.t("doctor.storage"), f"{path} — {tr.t('doctor.storage_empty')}")
-    try:
-        with Sessions(path) as store:
-            value = tr.t("doctor.storage_ok", v=store.version, n=store.message_count)
-    except (OSError, sqlite3.Error) as exc:
-        return Row(
-            tr.t("doctor.storage"),
-            f"{path} — {tr.t('doctor.storage_fail', reason=str(exc))}",
-            False,
-        )
-    return Row(tr.t("doctor.storage"), f"{path} — {value}")
 
 
 def _base_row(tr: Translator) -> Row:
@@ -305,7 +331,7 @@ async def _connection_rows(
     client = registry.get(name)
     rows.extend(await _auth_rows(client, profile, tr))
     if do_probe:
-        rows.append(await _probe_row(client, profile, tr))
+        rows.append(await _probe_row(client, profile, tr, registry.cache))
     return rows
 
 
@@ -343,8 +369,11 @@ async def _models_row(client: LLMProvider, tr: Translator) -> list[Row]:
     return [Row(tr.t("doctor.models"), tr.t("doctor.models_count", n=len(models)))]
 
 
-async def _probe_row(client: LLMProvider, profile: ProviderProfile, tr: Translator) -> Row:
-    result: ProbeResult = await probe(client, model=profile.model, force=True)
+async def _probe_row(
+    client: LLMProvider, profile: ProviderProfile, tr: Translator, cache: CapabilitiesCache
+) -> Row:
+    """Принудительная проба (``--probe``): кэш игнорируется, но результат обновляется (§4.4)."""
+    result: ProbeResult = await probe(client, model=profile.model, force=True, cache=cache)
     caps = result.capabilities
     value = ", ".join(
         tr.t("doctor.cap_line", name=name, value=_yes_no(flag, tr))

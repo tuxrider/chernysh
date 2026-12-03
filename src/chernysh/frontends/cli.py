@@ -44,6 +44,7 @@ from ..config import (
     state_dir,
 )
 from ..core.agent import Agent
+from ..core.capabilities import SettingCache
 from ..core.export import ExportFormat, mask_secrets
 from ..core.export import filename as export_name
 from ..core.export import render as render_export
@@ -292,7 +293,9 @@ class Chat:
             conf = conf.with_model(model)
         tr = translator(conf.ui.locale)
         store = sessions if sessions is not None else Sessions(data_db_path())
-        providers = registry if registry is not None else ProviderRegistry(conf)
+        providers = (
+            registry if registry is not None else ProviderRegistry(conf, cache=SettingCache(store))
+        )
         talker = None
         if speech is True or (speech is None and conf.speech.source == "tts"):
             talker = cls.make_announcer(conf, tr)

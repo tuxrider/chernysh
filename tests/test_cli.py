@@ -254,6 +254,25 @@ def test_doctor_reports_broken_history_without_traceback(
     assert "Traceback" not in result.stdout
 
 
+def test_chat_probes_through_the_history_file(app_config: Path, tmp_path: Path) -> None:
+    """§4.4: кэш пробы живёт в базе истории, а не в памяти процесса."""
+    # Arrange
+    from chernysh.core.capabilities import SettingCache
+    from chernysh.frontends.cli import Chat
+
+    # Act
+    chat = Chat.create(
+        None,
+        sessions=Sessions(tmp_path / "history.db"),
+        speech=False,
+        history=tmp_path / "history",
+    )
+
+    # Assert: реестр получает кэш поверх того же ``Sessions``, что и диалог
+    assert isinstance(chat.agent.registry.cache, SettingCache)
+    chat.close()
+
+
 def test_config_show_never_prints_secret(
     runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

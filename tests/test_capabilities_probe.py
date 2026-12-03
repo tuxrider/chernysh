@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 from chernysh.core.capabilities import (
     PROBE_TOOL_NAME,
+    PROBE_TTL_S,
     CachedCapabilities,
     MemoryCache,
     ProbeResult,
+    SettingCache,
     cache_key,
     probe,
 )
@@ -22,6 +26,7 @@ from chernysh.core.provider import (
     ToolCall,
     ToolCallEvent,
 )
+from chernysh.core.session import Sessions
 
 T0 = 1_700_000_000.0
 
@@ -211,6 +216,78 @@ def test_network_failure_marks_probe_not_ok() -> None:
 def test_probe_key_includes_profile_and_model() -> None:
     # Act / Assert: результат привязан к паре «профиль + модель» (§4.4)
     assert cache_key("local", "qwen2.5:14b") == "capabilities:local:qwen2.5:14b"
+
+
+def test_probe_cache_survives_a_restart(tmp_path: Path) -> None:
+    """§4.4: сутки кэша имеют смысл, только если он переживает перезапуск."""
+    # Arrange
+    path = tmp_path / "data.db"
+    provider = StubProvider()
+    with Sessions(path) as store:
+        run_probe(provider, cache=SettingCache(store))
+    provider.requests.clear()
+
+    # Act: «перезапуск» — тот же файл, другое хранилище и другой провайдер
+    with Sessions(path) as reopened:
+        again = run_probe(StubProvider(), cache=SettingCache(reopened))
+
+    # Assert: в сеть не ходили (§5: `doctor` без `--probe` тоже платит один раз)
+    assert again.from_cache is True
+    assert provider.requests == []
+
+
+def test_stale_probe_is_repeated_after_restart(tmp_path: Path) -> None:
+    """Запись старше 24 ч — не кэш (§4.4)."""
+    # Arrange
+    path = tmp_path / "data.db"
+    with Sessions(path) as store:
+        SettingCache(store).set(
+            cache_key("stub", "m"),
+            CachedCapabilities(Capabilities(tools=True), stored_at=T0 - PROBE_TTL_S),
+        )
+
+    # Act
+    provider = StubProvider()
+    with Sessions(path) as reopened:
+        result = run_probe(provider, cache=SettingCache(reopened), clock=lambda: T0)
+
+    # Assert
+    assert result.from_cache is False
+    assert provider.requests
+
+
+def test_cache_roundtrip_keeps_capabilities(tmp_path: Path) -> None:
+    """Из таблицы возвращается то же, что записали, включая флаги."""
+    # Act
+    with Sessions(tmp_path / "data.db") as store:
+        cache = SettingCache(store)
+        cache.set(
+            cache_key("stub", "m"),
+            CachedCapabilities(
+                Capabilities(stream=True, tools=True, json_schema=False), stored_at=T0
+            ),
+        )
+        got = cache.get(cache_key("stub", "m"))
+
+    # Assert
+    assert got is not None
+    assert got.stored_at == T0
+    assert got.capabilities.stream is True
+    assert got.capabilities.tools is True
+    assert got.capabilities.json_schema is False
+
+
+def test_broken_cache_record_counts_as_a_miss(tmp_path: Path) -> None:
+    """Порченая или чужая запись — промах кэша, а не исключение (§17.6)."""
+    # Arrange
+    key = cache_key("stub", "m")
+    with Sessions(tmp_path / "data.db") as store:
+        store.set_setting(key, "не json")
+
+        # Act / Assert
+        assert SettingCache(store).get(key) is None
+        store.set_setting(key, json.dumps({"stored_at": T0}))
+        assert SettingCache(store).get(key) is None
 
 
 def run_probe(provider: StubProvider, **kwargs: object) -> ProbeResult:

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -56,7 +57,7 @@ class CachedCapabilities:
 
 
 class CapabilitiesCache(Protocol):
-    """Хранилище результатов пробы (в Ф1 — таблица ``settings``, ТЗ §4.4)."""
+    """Хранилище результатов пробы: :class:`MemoryCache` или :class:`SettingCache`."""
 
     def get(self, key: str) -> CachedCapabilities | None: ...
 
@@ -64,7 +65,11 @@ class CapabilitiesCache(Protocol):
 
 
 class MemoryCache:
-    """Кэш в памяти процесса; персистентный слой появится вместе с sqlite (Ф1)."""
+    """Кэш одного процесса — для тестов и одноразовых вызовов.
+
+    Реальный CLI использует :class:`SettingCache`: сутки из §4.4 имеют смысл
+    только если кэш переживает перезапуск.
+    """
 
     def __init__(self) -> None:
         self._data: dict[str, CachedCapabilities] = {}
@@ -74,6 +79,45 @@ class MemoryCache:
 
     def set(self, key: str, value: CachedCapabilities) -> None:
         self._data[key] = value
+
+
+class SettingStore(Protocol):
+    """Минимум хранилища «ключ → строка»; его даёт ``core.session.Sessions`` (§6.3)."""
+
+    def setting(self, key: str, default: str = "") -> str: ...
+
+    def set_setting(self, key: str, value: str) -> None: ...
+
+
+class SettingCache:
+    """Кэш пробы в таблице ``settings`` (§4.4: 24 ч переживают перезапуск).
+
+    Хранит JSON. Битая или чужая запись — промах кэша, а не ошибка: проба
+    просто выполняется заново (§17.6 — пользователь не видит трейсбека).
+    """
+
+    def __init__(self, store: SettingStore) -> None:
+        self._store = store
+
+    def get(self, key: str) -> CachedCapabilities | None:
+        raw = self._store.setting(key)
+        if not raw:
+            return None
+        try:
+            payload = json.loads(raw)
+            capabilities = Capabilities(**payload["capabilities"])
+            stored_at = float(payload["stored_at"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return CachedCapabilities(capabilities, stored_at)
+
+    def set(self, key: str, value: CachedCapabilities) -> None:
+        payload = {
+            # pydantic-модель, не dataclass: сериализует сам model_dump
+            "capabilities": value.capabilities.model_dump(),
+            "stored_at": value.stored_at,
+        }
+        self._store.set_setting(key, json.dumps(payload, ensure_ascii=False))
 
 
 @dataclass(slots=True)
@@ -291,6 +335,8 @@ __all__ = [
     "CapabilitiesCache",
     "MemoryCache",
     "ProbeResult",
+    "SettingCache",
+    "SettingStore",
     "cache_key",
     "probe",
 ]

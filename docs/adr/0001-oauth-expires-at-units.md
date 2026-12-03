@@ -25,6 +25,7 @@
 ```python
 MS_EPOCH_THRESHOLD = 100_000_000_000  # 1e11: до 5138 года в секундах не дожить
 
+
 def normalize_expiry(raw: int | float) -> float:
     value = float(raw)
     return value / 1000.0 if value > MS_EPOCH_THRESHOLD else value

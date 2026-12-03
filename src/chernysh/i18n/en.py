@@ -107,6 +107,18 @@ MESSAGES: dict[str, str] = {
     "cli.error_prefix": "Error: ",
     "cli.request_cancelled": "Request cancelled, partial answer kept.",
     "cli.ask_usage": "Pass the request text or pipe it into stdin.",
+    # --- цикл агента (ТЗ §6.1–§6.2) ---
+    "agent.system": (
+        "Answer in English if the user asks for it, otherwise keep their language. No markdown "
+        "markup: lists as dashes on new lines, no asterisks, headings or tables unless asked. "
+        "Spell formulas in words; put LaTeX in its own labelled block. Be brief by default. "
+        "Never print paths or commands without saying what they do. Never claim an action you "
+        "did not perform with a tool."
+    ),
+    "agent.explain": "Explain in three points what your previous answer is based on. No preamble.",
+    "agent.tools_unsupported": "Tools arrive in phase two, answering without them.",
+    "agent.max_steps": ("Step limit {n} exceeded — stopping so the requests do not loop."),
+    "cli.new_dialog": "New dialog",
     "cli.export.model": "Model",
     "cli.export.masked": "[redacted]",
     "doctor.title": "Chernysh: diagnostics",

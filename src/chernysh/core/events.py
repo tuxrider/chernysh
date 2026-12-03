@@ -3,14 +3,18 @@
 Ядро публикует плоские события; фронтенды подписываются и не запрашивают
 состояние напрямую. ``spoken`` для ошибок формируется здесь через ``i18n`` —
 фронтенд его не сочиняет (ТЗ §3, правило после таблицы событий).
+
+Стрим режется на предложения через :class:`SentenceSplitter` — протокол, а не
+импорт ``a11y``: ядро не знает про речь (ТЗ §2, ADR-0008).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
-from collections.abc import Callable
-from typing import Any, Literal
+from collections.abc import AsyncIterator, Callable
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -43,8 +47,28 @@ EventType = Literal[
 
 StateName = Literal["connecting", "generating", "idle", "cancelled"]
 
-#: границы предложений для грубого подсчёта в Ф0; настоящий chunker — §8.1 (Ф1)
-SENTENCE_ENDS = ".!?…"
+#: пауза стрима, после которой буфер чанкера сбрасывается (ТЗ §8.1)
+PAUSE_S = 0.5
+
+
+class SentenceSplitter(Protocol):
+    """то, что ядро ждёт от ``a11y/chunker.py`` (ТЗ §2: ``core`` не импортирует ``a11y``).
+
+    Реальная реализация — ``chernysh.a11y.chunker.Chunker``; протокол нужен, чтобы
+    ядро резало стрим на предложения, не зная ни о скринридерах, ни о речи.
+    """
+
+    def push(self, text: str) -> list[str]:
+        """Добавить дельту, вернуть готовые предложения."""
+        ...
+
+    def expire(self, *, now: float | None = None) -> list[str]:
+        """Сбросить буфер из-за паузы стрима (ТЗ §8.1, последний пункт)."""
+        ...
+
+    def flush(self) -> list[str]:
+        """Отдать всё, что осталось в буфере, при конце стрима."""
+        ...
 
 
 class Event(BaseModel):
@@ -67,6 +91,39 @@ class Event(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class PunctuationSplitter:
+    """Запасная резка по «.!?…» — счёт предложений, пока не подключён chunker.
+
+    Это тот же грубый подсчёт, что был в Ф0: он режет «г.» и «3.14». Нужен лишь
+    для того, чтобы число ``sentences`` в ``done`` оставалось честным, когда
+    проектор запускают без настоящего чанкера (контрактные тесты, Ф0-сценарии).
+    """
+
+    ends = ".!?…"
+
+    def __init__(self) -> None:
+        self._buf = ""
+
+    def push(self, text: str) -> list[str]:
+        """Добавить дельту; отдать всё, что кончилось знаком конца предложения."""
+        self._buf += text
+        out: list[str] = []
+        start = 0
+        for i, ch in enumerate(self._buf):
+            if ch in self.ends:
+                out.append(self._buf[start : i + 1].strip())
+                start = i + 1
+        self._buf = self._buf[start:]
+        return [s for s in out if s]
+
+    def expire(self, *, now: float | None = None) -> list[str]:
+        return []
+
+    def flush(self) -> list[str]:
+        rest, self._buf = self._buf, ""
+        return [rest.strip()] if rest.strip() else []
+
+
 class StreamState(BaseModel):
     """Счётчики одного стрима для полей события ``done``."""
 
@@ -79,11 +136,14 @@ class StreamState(BaseModel):
     chunks: list[str] = Field(default_factory=list)
 
     def tally(self, text: str) -> None:
-        """Учесть пришедшую дельту в длине, числе предложений и буфере."""
+        """Учесть пришедшую дельту в длине и буфере.
+
+        Предложения считает проектор через :class:`SentenceSplitter`: счёт одних
+        знаков препинания режет «г.» и «3.14» пополам (ТЗ §8.1).
+        """
         if not text:
             return
         self.chars += len(text)
-        self.sentences += sum(1 for ch in text if ch in SENTENCE_ENDS)
         self.chunks.append(text)
 
     @property
@@ -193,10 +253,18 @@ class StreamProjector:
         tr: Translator,
         model: str = "",
         clock: Callable[[], int] | None = None,
+        splitter: SentenceSplitter | None = None,
+        pause_s: float = PAUSE_S,
     ) -> None:
         self.bus = bus
         self.session_id = session_id
         self.tr = tr
+        self.splitter: SentenceSplitter = (
+            splitter if splitter is not None else PunctuationSplitter()
+        )
+        #: публиковать ли ``sentence``; без настоящего чанкера резка грубая и событий нет
+        self.emits_sentences = splitter is not None
+        self.pause_s = pause_s
         self._clock = clock if clock is not None else _monotonic_ms
         self.state = StreamState(model=model, started_ms=self._clock())
         self.state.now_ms = self.state.started_ms
@@ -209,12 +277,82 @@ class StreamProjector:
         return await self.bus.emit("status", self.session_id, state=state)
 
     async def provider(self, event: ProviderEvent) -> Event | None:
-        """Опубликовать событие провайдера; ``None`` — если маппинга нет."""
+        """Опубликовать событие провайдера и всё, что из него нарезалось.
+
+        Returns:
+            Событие стрима (``delta``/``usage``/…), либо ``None`` — если маппинга нет.
+        """
+        if isinstance(event, Finish):
+            # хвост буфера — последнее предложение; считать до ``done``, чтобы счёт совпал
+            await self._tally(self.splitter.flush())
         mapped = self.map(event)
+        if isinstance(event, Delta):
+            await self._tally(self.splitter.push(event.text))
         if mapped is None:
             return None
         type_, payload = mapped
         return await self.bus.emit(type_, self.session_id, **payload)
+
+    async def sentence(self, text: str) -> Event:
+        """Одно готовое предложение (§3): индекс с 1, один на весь стрим."""
+        self.state.sentences += 1
+        return await self.bus.emit(
+            "sentence", self.session_id, text=text, index=self.state.sentences
+        )
+
+    async def _tally(self, texts: list[str]) -> None:
+        """Учесть готовые предложения и, если можно, отдать их фронтендам.
+
+        Событие ``sentence`` — текст, отданный скринридеру (§3). Публиковать его
+        при запасной пунктуационной резке нельзя: она режет «г.» и «3.14» пополам,
+        а контракт Ф0 записан именно без таких событий. Число в ``done`` честное в
+        обоих случаях.
+        """
+        for text in texts:
+            if self.emits_sentences:
+                await self.sentence(text)
+            else:
+                self.state.sentences += 1
+
+    def pending(self) -> list[str]:
+        """Что чанкер отдаёт на паузе стрима (§8.1)."""
+        return self.splitter.expire()
+
+    async def consume(self, stream: AsyncIterator[ProviderEvent]) -> None:
+        """Прогнать стрим провайдера через проектор, ловя паузы (§8.1).
+
+        Насос-задача (ADR-0008): читает ``stream`` в очередь, а проектор ждёт из
+        неё не дольше :attr:`pause_s`. Пауза стрима — модель думает, сеть молчит —
+        повод отдать буфер чанкера, иначе тот договорится до конца стрима, и
+        скринридер замолчит дольше полусекунды.
+
+        Args:
+            stream: ``provider.chat(...)`` — асинхронный итератор событий.
+        """
+        queue: asyncio.Queue[ProviderEvent | None] = asyncio.Queue(maxsize=1)
+
+        async def pump() -> None:
+            try:
+                async for event in stream:
+                    await queue.put(event)
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(pump())
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=self.pause_s)
+                except TimeoutError:
+                    await self._tally(self.pending())
+                    continue
+                if item is None:
+                    return
+                await self.provider(item)
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     def map(self, event: ProviderEvent) -> tuple[EventType, dict[str, Any]] | None:
         """Чистая функция: ``ProviderEvent`` → ``(type, payload)`` (ТЗ §3, §4)."""
@@ -250,7 +388,13 @@ class StreamProjector:
         )
 
     async def done(self, reason: str = "stop") -> Event:
-        """Завершение без события ``finish`` (отмена, выход за лимит шагов)."""
+        """Конец стрима: сначала хвост буфера, потом ``done`` (§3).
+
+        Args:
+            reason: ``stop`` | ``length`` | ``cancelled`` | ``error`` — отмена и
+                выход за лимит шагов приходят сюда, а не из провайдера.
+        """
+        await self._tally(self.splitter.flush())
         self.state.finish_reason = reason
         return await self.bus.emit("done", self.session_id, **self._done_payload(reason))
 
@@ -267,10 +411,11 @@ def _monotonic_ms() -> int:
 
 
 __all__ = [
-    "SENTENCE_ENDS",
+    "PAUSE_S",
     "Event",
     "EventBus",
     "EventType",
+    "SentenceSplitter",
     "StateName",
     "StreamProjector",
     "StreamState",

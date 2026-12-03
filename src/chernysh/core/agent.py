@@ -1,0 +1,360 @@
+"""Цикл агента (ТЗ §6.1–§6.3): история → запрос → стрим → запись ответа.
+
+Модуль держит в себе только порядок шагов. Провайдер comes через
+:class:`~chernysh.core.registry.ProviderRegistry`, резка на предложения — через
+:class:`~chernysh.core.events.SentenceSplitter`, тексты — через ``i18n``; имён
+провайдеров здесь нет (§17.4), печати — тоже (§17.1).
+
+Что здесь происходит по §6.1:
+
+1. реплика пользователя уходит в базу **до** запроса (§6.3 — ничего не теряется);
+2. ``messages`` собирает :meth:`~chernysh.core.session.Sessions.context`:
+   system-промпт первым, окно N=20, обрезка по токенам;
+3. счёт токенов — у провайдера, если он умеет (``count_tokens``), иначе грубая
+   оценка ``len//4`` в :meth:`Sessions.context` (§4, строка про ``token_count``);
+4. ответ пишется в базу по окончании стрима, при отмене — частичным, с видом
+   ``cancelled`` (§6.1 «остановлено»);
+5. ``max_steps`` — потолок циклов с инструментами; сам вызов инструментов Ф2
+   (§7), здесь он честно обозначен как недоступный.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..i18n import Translator, translator
+from .events import EventBus, SentenceSplitter, StreamProjector
+from .provider import (
+    ChatRequest,
+    Delta,
+    LLMProvider,
+    Message,
+    ProviderError,
+    ProviderEvent,
+    ToolCallEvent,
+    Usage,
+)
+from .registry import ProviderRegistry
+from .session import CONTEXT_MESSAGES, KIND_CANCELLED, Sessions
+
+#: потолок токенов в запросе; ТЗ (§6.1) задаёт число сообщений, а не токены,
+#: поэтому это настройка харнеса, а не требование
+CONTEXT_TOKENS = 8000
+
+#: ``max_tokens`` дляexplain-запроса (ТЗ §6.2)
+EXPLAIN_MAX_TOKENS = 250
+
+#: эти события не пишем в таблицу ``events`` (§6.3): дельты видны в ``sentence``
+SKIP_RECORD = frozenset({"delta"})
+
+
+@dataclass(slots=True)
+class Turn:
+    """Итог одного хода агента — что напечатать, чем записать, чем закончить.
+
+    Attributes:
+        text: полный текст ответа (пустой при ошибке до первого дельта).
+        finish_reason: ``stop`` | ``length`` | ``cancelled`` | ``error``.
+        prompt_tokens: токены запроса из ``usage`` провайдера (0 — если не сказал).
+        completion_tokens: токены ответа.
+        steps: сколько запросов сделано (1 без инструментов).
+        error: ошибка провайдера, если ход прервался ею.
+    """
+
+    text: str = ""
+    finish_reason: str = "stop"
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    steps: int = 0
+    error: ProviderError | None = field(default=None, repr=False)
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and self.finish_reason != "error"
+
+
+class Agent:
+    """Один диалог, один шаг пользователя.
+
+    Args:
+        sessions: хранилище (§6.3) — пишет реплики и события.
+        registry: провайдеры и профили (§4, §5).
+        tr: переводчик; по умолчанию — локаль из конфига (§17.5).
+        splitter: чанкер для предложений; ``None`` — только ``delta``.
+        bus: шина событий; по умолчанию своя.
+        max_steps: потолок циклов (§6.1.4); 0 — взять из конфига.
+        context_tokens: потолок токенов истории (§6.1.2).
+    """
+
+    def __init__(
+        self,
+        sessions: Sessions,
+        registry: ProviderRegistry,
+        *,
+        tr: Translator | None = None,
+        splitter: SentenceSplitter | None = None,
+        bus: EventBus | None = None,
+        max_steps: int = 0,
+        context_tokens: int = CONTEXT_TOKENS,
+        window: int = CONTEXT_MESSAGES,
+    ) -> None:
+        self.sessions = sessions
+        self.registry = registry
+        self.tr = tr or translator(None)
+        self.splitter = splitter
+        self.bus = bus or EventBus()
+        self.window = window
+        #: 0 — значит «взять из конфига» при первом обращении (§5)
+        self._max_steps = max_steps
+        self._context_tokens = context_tokens
+        self._tools: list[ToolCallEvent] = []
+        self._usage: Usage | None = None
+
+    @property
+    def max_steps(self) -> int:
+        """Потолок циклов с инструментами (§6.1.4)."""
+        return self._max_steps or _agent_config().max_steps
+
+    @property
+    def context_tokens(self) -> int:
+        """Потолок токенов истории в запросе (§6.1.1)."""
+        return self._context_tokens or _agent_config().context_tokens
+
+    # --- ход пользователя ----------------------------------------------------
+
+    async def ask(self, session_id: str, text: str) -> Turn:
+        """Спросить модель от имени диалога и записать ответ (§6.1).
+
+        Args:
+            session_id: диалог; создаётся, если его ещё нет.
+            text: реплика пользователя.
+
+        Returns:
+            :class:`Turn` — текст и причины остановки.
+
+        Raises:
+            ProviderError: если провайдер ответил ошибкой (событие ``error``
+                уже в шине, фронтенд только печатает ``spoken``).
+        """
+        self._ensure(session_id, title=text)
+        self.sessions.append(session_id, "user", text)
+        return await self._run(session_id)
+
+    async def explain(self, session_id: str) -> Turn:
+        """F9: «на чём основан ответ» (§6.2) — короткий запрос без инструментов.
+
+        Ответ уходит событием ``explain`` в «ход работы» и не портит диалог: для
+        пользователя объяснение — не реплика ассистента (§3).
+        """
+        prompt = self.tr.t("agent.explain")
+        return await self._run(session_id, tail=prompt, max_tokens=EXPLAIN_MAX_TOKENS, store=False)
+
+    # --- сборка запроса ------------------------------------------------------
+
+    def system_prompt(self, session_id: str) -> str:
+        """Системный промпт диалога: сохранённый или из каталога локали (§6.2)."""
+        session = self.sessions.get(session_id)
+        if session is not None and session.system_prompt:
+            return session.system_prompt
+        return self.tr.t("agent.system")
+
+    def messages(self, session_id: str, system: str, *, tail: str = "") -> list[Message]:
+        """``messages`` запроса: system первым, окно N, потолок токенов (§6.1.1).
+
+        Окно и грубый потолок по оценке ``len//4`` считает :meth:`Sessions.context`;
+        точной обрезкой по счёту провайдера занимается :meth:`_trim` — там, где есть
+        у кого спросить (§4). Хвост (``tail``) — текущий вопрос, не режется никогда.
+        """
+        rows = self.sessions.context(
+            session_id, window=self.window, system_prompt=system, max_tokens=self.context_tokens
+        )
+        if tail:
+            rows = [*rows, Message(role="user", content=tail)]
+        return rows
+
+    # --- внутреннее ----------------------------------------------------------
+
+    def _ensure(self, session_id: str, *, title: str = "") -> None:
+        if self.sessions.get(session_id) is None:
+            self.sessions.create(title[:60] or self.tr.t("cli.new_dialog"), session_id=session_id)
+
+    async def _run(
+        self,
+        session_id: str,
+        *,
+        tail: str = "",
+        max_tokens: int | None = None,
+        store: bool = True,
+    ) -> Turn:
+        profile = self.registry.profile()
+        model = profile.model
+        client = self.registry.get()
+        system = self.system_prompt(session_id)
+        self.sessions.set_system_prompt(session_id, system)
+        self.sessions.set_model(session_id, model)
+        projector = StreamProjector(
+            self.bus, session_id=session_id, tr=self.tr, model=model, splitter=self.splitter
+        )
+        mark = self.bus.last_seq
+        turn = Turn()
+        await projector.status("connecting")
+        try:
+            while True:
+                turn.steps += 1
+                rows = self.messages(session_id, system, tail=tail)
+                rows = await self._trim(rows, client, budget=self.context_tokens)
+                self._tools = []
+                self._usage = None
+                req = ChatRequest(
+                    model=model,
+                    messages=rows,
+                    stream=True,
+                    temperature=profile.temperature,
+                    top_p=profile.top_p,
+                    max_tokens=max_tokens or profile.max_tokens,
+                    update_interval_ms=0,
+                )
+                await projector.consume(self._watch(client.chat(req), projector))
+                turn.prompt_tokens = self._usage.prompt if self._usage else 0
+                turn.completion_tokens = self._usage.completion if self._usage else 0
+                if not self._tools:
+                    break
+                # инструменты — Ф2 (§7); делать вид, что выполнили, запрещено (§6.2)
+                await projector.error(
+                    ProviderError("internal", i18n_key="agent.tools_unsupported"),
+                    attempt=turn.steps,
+                    total=self.max_steps,
+                )
+                turn.finish_reason = "error"
+                break
+        except asyncio.CancelledError:
+            turn = self._save(session_id, projector, turn, cancelled=True)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(self._stopped(projector))
+            self._record(session_id, mark)
+            raise
+        except ProviderError as err:
+            turn.error = err
+            turn.finish_reason = "error"
+            await projector.error(err)
+            await projector.done("error")
+            self._record(session_id, mark)
+            await projector.status("idle")
+            raise
+        if turn.steps >= self.max_steps and turn.finish_reason != "error":
+            turn.finish_reason = "error"
+            await projector.error(
+                ProviderError("server", i18n_key="agent.max_steps", params={"n": self.max_steps})
+            )
+            await projector.done("error")
+        turn = self._save(session_id, projector, turn, store=store)
+        if not store and turn.text:
+            await self.bus.emit("explain", session_id, text=turn.text)
+        self._record(session_id, mark)
+        await projector.status("idle")
+        return turn
+
+    async def _watch(
+        self, stream: AsyncIterator[ProviderEvent], projector: StreamProjector
+    ) -> AsyncIterator[ProviderEvent]:
+        """Боковая ветка стрима: собрать ``tool_call`` и ``usage``, поднять статус.
+
+        События проходят неизменными — проектор остаётся единственным местом,
+        где из них делают ``Event`` (§3).
+        """
+        generating = False
+        async for event in stream:
+            if isinstance(event, Delta) and not generating:
+                generating = True
+                await projector.status("generating")
+            elif isinstance(event, ToolCallEvent):
+                self._tools.append(event)
+            elif isinstance(event, Usage):
+                self._usage = event
+            yield event
+
+    async def _trim(
+        self, rows: list[Message], client: LLMProvider, *, budget: int
+    ) -> list[Message]:
+        """Обрезать историю по токенам провайдера, если он их считает (§6.1.1)."""
+        if not rows:
+            return rows
+        count = await client.count_tokens(rows)
+        if count is None or count <= budget:
+            return rows
+        kept = list(rows)
+        while len(kept) > 2:
+            del kept[1]  # system первый, последний вопрос — всегда
+            recount = await client.count_tokens(kept)
+            if recount is None or recount <= budget:
+                break
+        return kept
+
+    def _save(
+        self,
+        session_id: str,
+        projector: StreamProjector,
+        turn: Turn,
+        *,
+        cancelled: bool = False,
+        store: bool = True,
+    ) -> Turn:
+        """Записать ответ; при отмене — черновиком с пометкой «остановлено» (§6.1)."""
+        text = projector.text
+        turn.text = text
+        if cancelled:
+            turn.finish_reason = "cancelled"
+        elif turn.finish_reason != "error":
+            # причина могла быть выставлена ранее: ошибка не перетирается ``stop``
+            turn.finish_reason = projector.state.finish_reason
+        if text and store:
+            self.sessions.append(
+                session_id,
+                "assistant",
+                text,
+                kind=KIND_CANCELLED if cancelled else "text",
+                tokens_in=turn.prompt_tokens,
+                tokens_out=turn.completion_tokens,
+                meta={"model": projector.state.model, "steps": turn.steps},
+            )
+        return turn
+
+    async def _stopped(self, projector: StreamProjector) -> None:
+        await projector.status("cancelled")
+        await projector.done("cancelled")
+
+    def _record(self, session_id: str, mark: int) -> None:
+        """События хода — в таблицу ``events`` (§6.3): из них растёт «ход работы»."""
+        for event in self.bus.history():
+            if event.seq <= mark or event.type in SKIP_RECORD:
+                continue
+            self.sessions.append_event(
+                session_id, event.type, _plain_payload(event.payload), seq=event.seq, when=event.ts
+            )
+
+
+def _plain_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Сцедить payload к JSON-совместимому виду (в базе — текст)."""
+    return {
+        str(k): v if isinstance(v, (str, int, float, bool, type(None))) else str(v)
+        for k, v in payload.items()
+    }
+
+
+def _agent_config() -> Any:
+    from chernysh import config
+
+    return config.load_settings().agent
+
+
+__all__ = [
+    "CONTEXT_TOKENS",
+    "EXPLAIN_MAX_TOKENS",
+    "SKIP_RECORD",
+    "Agent",
+    "Turn",
+]

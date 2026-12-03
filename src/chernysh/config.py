@@ -177,6 +177,9 @@ class AgentConfig(BaseModel):
     max_steps: int = 12
     approve: Literal["always", "writes", "never"] = "always"
     tool_timeout_s: int = 30
+    #: потолок токенов истории в запросе; ТЗ задаёт окно в сообщениях (§6.1),
+    #: это — страховка харнеса, а не требование
+    context_tokens: int = 8000
 
 
 class SpeechConfig(BaseModel):

@@ -68,16 +68,25 @@ app.add_typer(config_cmd, name="config")
 
 @app.callback()
 def _utf8_output() -> None:
-    """Просить UTF-8 у консоли до любой команды (ТЗ §11).
+    """Просить UTF-8 у консоли до любой команды (ТЗ §11)."""
+    _utf8_console()
+
+
+def _utf8_console() -> None:
+    """Кириллица вместо кракозябр: stdout, stderr и stdin в UTF-8 (ТЗ §11, §16).
 
     `chat` и `ask` делают это внутри `Chat`, а `doctor`, `config` и `version`
     печатают напрямую: в Windows-консоли кириллица иначе уходит в кодовой
     странице OEM, и скринридер читает кракозябры вместо человеческого текста.
+    Вызывается из `main`, а не только из callback: Typer отдаёт справку группы
+    и ошибки разбора аргументов, не успев вызвать callback команд. stdin тоже
+    просим в UTF-8 — иначе пайп с кириллицой читается в OEM, и кракозябры
+    оседают в истории и в выгрузке (§6.3).
     """
     from .frontends.cli import use_utf8  # локально: ради doctor не тянуть фроненд
 
-    use_utf8(sys.stdout)
-    use_utf8(sys.stderr)
+    for stream in (sys.stdout, sys.stderr, sys.stdin):
+        use_utf8(stream)
 
 
 EXIT_OK = 0
@@ -556,6 +565,7 @@ def version() -> None:
 
 def main() -> None:
     """Точка входа ``python -m chernysh``; код выхода ставит ``typer.Exit``."""
+    _utf8_console()
     app()
 
 

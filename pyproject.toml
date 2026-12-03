@@ -23,7 +23,7 @@ web = ["starlette>=0.40", "uvicorn>=0.30"]
 speech = ["comtypes>=1.4; sys_platform == 'win32'"]
 
 [project.scripts]
-chernysh = "chernysh.__main__:app"
+chernysh = "chernysh.__main__:main"
 
 [dependency-groups]
 dev = [

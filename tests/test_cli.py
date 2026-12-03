@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -140,7 +144,7 @@ def test_ask_prints_spoken_error_without_traceback(
     assert "Traceback" not in result.stdout
 
 
-def test_stdout_is_asked_for_utf8_before_any_command(
+def test_console_streams_are_asked_for_utf8_before_any_command(
     runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Без UTF-8 в Windows-консоли приёмка П‑1 читает кракозябры, а не речь (§11)."""
@@ -151,9 +155,43 @@ def test_stdout_is_asked_for_utf8_before_any_command(
     # Act
     runner.invoke(app, ["version"])
 
-    # Assert: запрос уходит и в stdout, и в stderr — до тела команды
-    assert len(seen) == 2
-    assert seen[0] is not seen[1]
+    # Assert: stdout и stderr до тела команды, плюс stdin — иначе пайп с
+    # кириллицой попадает в историю и в выгрузку битым (§6.3)
+    assert len(seen) == 3
+    assert seen[0] is not seen[1] is not seen[2]
+    assert all(hasattr(stream, "read") or hasattr(stream, "write") for stream in seen)
+
+
+def test_console_script_goes_through_main() -> None:
+    """Точка входа обязана звать `main`, а не `app`: иначе UTF-8 не ставится (§11)."""
+    # Arrange
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+
+    # Act
+    entry = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]["chernysh"]
+
+    # Assert: `app` печатает справку группы мимо callback, и кириллица уходит в OEM
+    assert entry == "chernysh.__main__:main"
+
+
+def test_group_help_stays_readable_in_an_oem_console(app_config: Path) -> None:
+    """Справку группы Typer печатает без callback команд — UTF-8 нужен раньше (§11)."""
+    # Arrange
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-m", "chernysh", "--help"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "cp1251", "CHERNYSH_CONFIG": str(app_config)},
+        check=False,
+    )
+
+    # Act / Assert: ни байтов вне UTF-8, ни потерь, ни подстановок
+    assert "\ufffd" not in result.stdout, result.stdout
+    assert "доступный" in result.stdout, result.stdout
 
 
 def test_doctor_reports_unreachable_local_server(runner: CliRunner, app_config: Path) -> None:

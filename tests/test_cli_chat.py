@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +22,7 @@ from chernysh.core.agent import Agent
 from chernysh.core.provider import Delta, Finish, ProviderError
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
+from chernysh.frontends import cli
 from chernysh.frontends.cli import (
     EXIT_CANCELLED,
     QUIT,
@@ -606,3 +608,37 @@ def test_local_openai_without_a_key_stays_quiet(tmp_path: Path) -> None:
     # Assert
     assert chat.tr.t("chat.no_secret", name="local") not in out.getvalue()
     assert chat.tr.t("chat.no_config") not in out.getvalue()
+
+
+# --- история ввода (§11) ----------------------------------------------------
+
+
+def test_make_reader_uses_input_without_a_terminal(tmp_path: Path) -> None:
+    """Пайп, файл и тесты читают через ``input``: перерисовок вывода не будет."""
+
+    # Arrange / Act
+    reader = cli.make_reader(tmp_path / "history")
+
+    # Assert
+    assert reader is input
+
+
+def test_make_reader_survives_a_terminal_without_a_console(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """stdin/tty есть, а оконного буфера нет (ctest, ``screen``): чат обязан
+    запуститься с обычным вводом, а не упасть на истории (§11, ADR-0007)."""
+
+    # Arrange
+    class Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.setattr(sys, "stdin", Tty())
+
+    # Act
+    reader = cli.make_reader(tmp_path / "history")
+
+    # Assert
+    assert callable(reader)

@@ -33,7 +33,7 @@ from typing import Any, Protocol, TextIO, runtime_checkable
 from ..a11y.announce import Announcer, EventSpeaker, pick_backend
 from ..a11y.backends.base import BackendUnavailable
 from ..a11y.chunker import Chunker
-from ..a11y.keys import Action, Command, help_lines, resolve, resolve_cmd
+from ..a11y.keys import Action, Command, commands, help_lines, resolve, resolve_cmd
 from ..a11y.keys import hint as key_hint
 from ..config import (
     Settings,
@@ -152,6 +152,46 @@ class TtyObserver:
             if _escape_key():
                 self._pressed = True
                 return
+
+
+def make_reader(history: Path) -> Reader:
+    """Чем читать строку ввода: история по §11, а без терминала — обычный ``input``.
+
+    Файл истории — обязателен: стрелка вверх должна вспоминать прошлые строки и
+    на Windows, где ``readline`` из stdlib нет. Его ведёт ``prompt_toolkit``
+    (ADR-0007); если библиотеки нет, остаётся ``readline`` (POSIX) и ``input``.
+
+    Не-TTY (пайп, тест, ``chernysh chat < file``) — всегда ``input``:
+    ``prompt_toolkit`` перерисовывает строку ввода, а §11 требует вывода без
+    перерисовок; плюс в не-TTY он не умеет читать до EOF.
+
+    Args:
+        history: файл истории ввода.
+
+    Returns:
+        Функция ``(prompt) -> строка``; на EOF — :exc:`EOFError`.
+    """
+    if not sys.stdin.isatty():
+        return input
+    try:
+        from prompt_toolkit import PromptSession
+        from prompt_toolkit.completion import WordCompleter
+        from prompt_toolkit.history import FileHistory
+
+        session: PromptSession[str] = PromptSession(
+            history=FileHistory(str(history)),
+            completer=WordCompleter([f"/{cmd.name}" for cmd in commands()]),
+            complete_while_typing=False,
+        )
+    except Exception:  # noqa: BLE001
+        # Нет оконного буфера (prompt_toolkit бросает свой класс вне OSError) или
+        # нет библиотеки: историю теряем, чат запускается — §11 важнее истории.
+        return input
+
+    def read(prompt: str) -> str:
+        return session.prompt(prompt)
+
+    return read
 
 
 def use_utf8(stream: TextIO) -> None:
@@ -307,7 +347,7 @@ class Chat:
             tr=tr,
             out=out if out is not None else sys.stdout,
             announcer=talker,
-            reader=reader if reader is not None else input,
+            reader=reader if reader is not None else make_reader(state_dir() / "history"),
             escape=escape if escape is not None else TtyObserver,
             history=state_dir() / "history" if history is None else history,
             export_dir=data_dir() / "exports",
@@ -758,7 +798,7 @@ class Chat:
         return profile.model if profile is not None else ""
 
     def _open_history(self) -> None:
-        """Подключить readline к файлу истории (§11); без readline — просто ввод."""
+        """Запасной путь истории: ``readline`` (POSIX), если ``prompt_toolkit`` нет (§11)."""
         path = Path(self.history) if self.history else None
         if path is None:
             return

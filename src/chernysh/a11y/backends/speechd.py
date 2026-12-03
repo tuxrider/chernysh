@@ -42,6 +42,7 @@ class SpeechdBackend:
     """Говорит через демон speech-dispatcher (Orca и другие клиенты — такие же)."""
 
     name = "speechd"
+    journal = False
 
     def __init__(
         self,

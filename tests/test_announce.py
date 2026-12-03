@@ -633,3 +633,57 @@ def test_modal_events_are_heard_under_every_source(source: SpeechSource) -> None
 
     # Assert: внепанельные реплики слышны всегда (§8 правило 2)
     assert backend.heard == ["Нет связи."]
+
+
+def test_stop_leaves_every_queued_line_in_the_journal(tmp_path: Path) -> None:
+    """Выход не съедает реплики: журнал — доказательство П-1 8–10 (§8, §13)."""
+
+    # Arrange: очередь набрана, а поток не сделал ни одной итерации
+    backend = LogBackend(tmp_path / "speech.log")
+    ann = Announcer(backend, tr=translator("ru"), auto_drain=False)
+    ann.announce("Первое предложение.")
+    ann.announce("Второе предложение.")
+
+    # Act
+    ann.stop()
+    ann.close()
+
+    # Assert
+    text = "\n".join(backend.lines())
+    assert "Первое предложение." in text
+    assert "Второе предложение." in text
+
+
+def test_flush_writes_the_whole_queue_at_once(tmp_path: Path) -> None:
+    """`flush` не выбирает по приоритету и не смотрит на паузы — пишет всё."""
+
+    # Arrange
+    backend = LogBackend(tmp_path / "speech.log")
+    ann = Announcer(backend, tr=translator("ru"), auto_drain=False)
+    ann.announce("Первая.")
+    ann.announce("Вторая.")
+    ann.announce("Третья.")
+
+    # Act
+    assert ann.flush() == 3
+
+    # Assert: очередь пуста, журнал полный
+    assert ann.pump() is None
+    written = backend.lines()
+    assert any("Первая." in line for line in written)
+    assert any("Вторая." in line for line in written)
+    assert any("Третья." in line for line in written)
+
+
+def test_voice_backend_is_not_flushed_on_stop() -> None:
+    """Голосу дописывать нечего: выход обрывает озвучку, а не тянет её (§8)."""
+
+    # Arrange
+    ann, backend, _ = announcer()
+    ann.announce("Последнее.")
+
+    # Act
+    ann.stop()
+
+    # Assert: реплика осталась в очереди и не была произнесена
+    assert backend.heard == []

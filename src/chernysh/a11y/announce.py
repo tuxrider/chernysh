@@ -158,7 +158,7 @@ class Announcer:
         Args:
             backend: чем говорить (обычно :func:`pick_backend`).
             tr: локаль нормализации текста; по умолчанию :data:`i18n.DEFAULT_LOCALE`.
-            verbosity: подробности про латиницу и пути (``F8``, ТЗ §8.5).
+            verbosity: подробности про латиницу и пути (``F8``, ТЗ §8, п. 5).
             enabled: ``speech.source`` != off.
             source: источник озвучки (``F7``): ответ, ход работы или выкл.
             clock: часы для правила 700 мс — в тестах подменяются.
@@ -238,7 +238,7 @@ class Announcer:
             self.cancel()
 
     def set_verbosity(self, verbosity: Verbosity) -> None:
-        """Изменить подробности речи (``F8``, ТЗ §8.5) без пересборки очереди."""
+        """Изменить подробности речи (``F8``, ТЗ §8, п. 5) без пересборки очереди."""
         self._verbosity = verbosity
 
     def cycle_source(self) -> SpeechSource:
@@ -347,13 +347,33 @@ class Announcer:
         self._thread = threading.Thread(target=self._loop, args=(poll_s,), daemon=True)
         self._thread.start()
 
+    def flush(self) -> int:
+        """Долить всё, что уже стоит в очереди, не глядя на паузы.
+
+        Нужно журналу: ``speech.log`` — доказательство П-1 8–10, и реплика не
+        должна пропасть только потому, что приложение вышло раньше, чем фон
+        успел её забрать. Голосу такое не нужно — его обрывает выход.
+        """
+        with self._lock:
+            items = list(self._queue)
+            self._queue.clear()
+        for item in items:
+            self._speak(item.text, item.priority)
+        return len(items)
+
     def stop(self) -> None:
-        """Остановить фон и закрыть бэкенд (завершение приложения)."""
+        """Остановить фон (завершение приложения).
+
+        Журнал сначала доливаем, иначе последние реплики хода теряются: поток
+        мог не успеть ни одной итерации, а ``Esc``-обрезка здесь ни при чём.
+        """
         thread = self._thread
         self._thread = None
         if thread is not None:
             self._stop.set()
             thread.join(timeout=2.0)
+        if getattr(self._backend, "journal", False):
+            self.flush()
 
     def close(self) -> None:
         """Закрыть бэкенд (и журнал, и COM, и соединение speechd — что установлено)."""

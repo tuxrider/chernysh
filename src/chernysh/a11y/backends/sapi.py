@@ -41,6 +41,7 @@ class SapiBackend:
     """Говорит через системный голос Windows, когда NVDA не запущен."""
 
     name = "sapi"
+    journal = False
 
     def __init__(self, factory: Callable[[], Any] | None = None, *, rate: int = 0) -> None:
         self._factory = factory or _create

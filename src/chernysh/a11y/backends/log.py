@@ -31,6 +31,7 @@ class LogBackend:
     """Произносит в файл: то же самое, что услышал бы пользователь."""
 
     name = "log"
+    journal = True  # запись — доказательство П-1, её не выбрасываем
 
     def __init__(self, path: Path | None = None) -> None:
         self._path = path if path is not None else speech_log_path()

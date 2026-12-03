@@ -66,6 +66,7 @@ class NvdaBackend:
     """Говорит через NVDA, если диктор запущен на этой машине."""
 
     name = "nvda"
+    journal = False
 
     def __init__(self, loader: Callable[[str], Any] | None = None) -> None:
         self._loader = loader or _load

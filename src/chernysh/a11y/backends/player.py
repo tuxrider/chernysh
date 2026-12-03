@@ -15,6 +15,7 @@ class PlayerBackend:
     """Плеер офлайн-синтеза: в v1 недоступен ни при каких условиях."""
 
     name = "player"
+    journal = False
 
     def available(self) -> bool:
         return False

@@ -40,7 +40,7 @@ uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 828 тестов зелёные, ~30 с
+uv run pytest -q          # 850 тестов зелёные, ~32 с
 uv run chernysh doctor
 ```
 
@@ -60,7 +60,7 @@ uv run chernysh doctor
 | Ф0 скелет | сделано (`docs/plan-f1.md`, ADR-0001…0006) |
 | Ф1 line-mode + речь | сделано, П‑1 1–4, 8–10 — `docs/acceptance-p1-f1.md` |
 | **Ф2 инструменты** | **сделана целиком: все семь инструментов §7** — `docs/plan-f2.md` |
-| Ф3 web GUI | не начата (ТЗ §10, §13; порядок строгий — нужна приёмка Ф2) |
+| **Ф3 web GUI** | начата: каркас, маршруты, DOM-скелет §10.2, SSE — `docs/plan-f3.md` |
 | Ф4 ход работы + `F9`, TUI | не начата (§12) |
 
 Отправлено в SourceCraft: Ф0…Ф2 до `09060fc` — это **старая** история, до

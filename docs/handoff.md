@@ -55,9 +55,23 @@ uv run chernysh doctor
 | Ф3 web GUI | не начата (ТЗ §10, §13; порядок строгий — нужна приёмка Ф2) |
 | Ф4 ход работы + `F9`, TUI | не начата (§12) |
 
-Отправлено в SourceCraft: Ф0…Ф2 до `09060fc`. Дальше локальные коммиты:
-`903db7b` (web_fetch), `b19f2a5` (документация Ф2), `4cab1af` (этот перехват) и
-уборка `api.yml` — `main` опережает `origin/main`; точный список — `git log --oneline`.
+Отправлено в SourceCraft: Ф0…Ф2 до `09060fc` — это **старая** история, до
+переписи и до `web_fetch`; актуальное состояние — в GitHub (см. «Публикация»).
+
+## Публикация
+
+| Точка | Состояние |
+|---|---|
+| GitHub `tuxrider/chernysh` | public, создан и запушен на переписанной истории без `api.yml` (50+ коммитов, 253 файла) |
+| SourceCraft `kostjq/chernysh` | public, но отстаёт: там `31c9b52` старой истории; нужен `git push --force origin main v0.1-f1` — сейчас `Authentication failed` (read работает, записи нет) |
+
+История **переписана** `git filter-repo` (`--path api.yml --invert-paths`), чтобы
+текст спецификации Сбер не светился ни в одном коммите (ADR-0017). Из-за этого
+номера коммитов изменились заново; сверка — `docs/plan-f1.md`. Запасная копия
+старой истории: `/tmp/chernysh-git-backup-1796395215` (только до переписи).
+Чтобы пуш в SourceCraft заработал, нужен токен с правом записи (в веб-настройках
+SourceCraft) или добавленный туда публичный ключ `~/.ssh/id_ed25519.pub` — тогда
+`git push --force ssh://ssh.sourcecraft.dev/kostjq/chernysh.git main v0.1-f1`.
 
 ## Что сделано в этом подходе (седьмой инструмент)
 
@@ -85,22 +99,18 @@ uv run chernysh doctor
 
 ## Что осталось
 
-1. **Публикация.** Текст спецификации GigaChat (`api.yml`, 180 КБ) убран из
-   репозитория и в `.gitignore` — ADR-0017; локальная копия лежит в рабочей папке.
-   Публичные точки: SourceCraft `kostjq/chernysh` (уже `public` по API репозитория)
-   и GitHub `tuxrider/chernysh` (создаётся). Пуш без добавления remote-ов:
-   `git push <url> main`; для истории, из которой вычищен `api.yml`, нужна
-   перепись (`git filter-repo`) и force-push на SourceCraft.
-2. **Запушить** после аутентификации: `git push origin main` (SourceCraft — учётных
-   данных с правом записи в менеджере нет; `git ls-remote` работает).
-2. **Ручная приёмка П‑1** на машине со скринридером — заполнить таблицу в
+1. **Дождаться записи в SourceCraft** и сделать force-push (команда выше).
+2. **Ключи и секреты на этой машине** не заведены: `chernysh config set-key
+   --profile gigachat` (иначе `doctor` и чат работают только с локальным профилем).
+3. **Ручная приёмка П‑1** на машине со скринридером — заполнить таблицу в
    `docs/acceptance-p1-f2.md` (шаги 6.1–6.7, 7, 9) и `docs/acceptance-p1-f1.md`
    (шаги 1–4, 8–10). Без живого NVDA/Orca это не проверяется.
-3. **Кнопки 1/2/3 подтверждения** — перенесены в Ф3 (§7: в line-mode ввод
+4. **Кнопки 1/2/3 подтверждения** — перенесены в Ф3 (§7: в line-mode ввод
    `д/н/объясни` готов, кнопки — веб).
-4. **Ф3 web GUI** — начать с `docs/plan-f3.md` (его ещё нет) по ТЗ §10: четыре
+5. **Ф3 web GUI** — начать с `docs/plan-f3.md` (его ещё нет) по ТЗ §10: четыре
    панели, SSE, `F6`/`Alt+*`, `F4`, `F7`, ARIA-контракт, axe в CI; там же решить
    открытые вопросы: `User-Agent` для `web_fetch` (ADR-0016) и `execution_steps`
    из v2 для `#trace` (§19).
-5. **CI** — `.github/workflows/` в репозитории нет, хотя §14 требует ворота;
-   минимум: `ruff check`, `ruff format --check`, `mypy`, `pytest -m "not network"`.
+6. **CI** — `.github/workflows/` в репозитории нет, хотя §14 требует ворота (и на
+   GitHub они бы уже заработали); минимум: `ruff check`, `ruff format --check`,
+   `mypy`, `pytest -m "not network"` на Windows и Linux.

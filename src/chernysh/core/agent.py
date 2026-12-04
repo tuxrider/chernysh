@@ -28,8 +28,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from ..i18n import Translator, translator
+from .capabilities import cache_key, probe
 from .events import EventBus, SentenceSplitter, StreamProjector
 from .provider import (
+    Capabilities,
     ChatRequest,
     Delta,
     LLMProvider,
@@ -132,6 +134,59 @@ class Agent:
         self.stream = stream
         self._tools: list[ToolCallEvent] = []
         self._usage: Usage | None = None
+        #: профили+модели, о деградации которых уже сказали (ADR-0013: один раз)
+        self._noticed: set[str] = set()
+
+    async def _announce_caps(
+        self, client: LLMProvider, session_id: str, model: str, *, verifying: bool
+    ) -> Capabilities:
+        """Один раз на профиль+модель: проба по кэшу и озвученная деградация (§4.4).
+
+        Кэш живёт в истории (ADR-0012), поэтому первый ход после `doctor --probe`
+        не тратит запросов; если кэша нет — проба идёт сейчас и остаётся на сутки.
+        Деградация сообщается **одной** фразой: четыре замечания подряд слепой
+        человек слушал бы вместо ответа (§8 приоритеты, ADR-0013).
+
+        Args:
+            client: адаптер активного профиля.
+            session_id: диалог — событие и запись истории привязываются к нему.
+            model: модель профиля (ключ кэша §4.4).
+            verifying: нужны ли результаты пробы этому ходу — инструменты модель
+                получает только с ними (§4.4), без них проба платит запросом зря.
+
+        Returns:
+            Возможности, по которым строится запрос: итог пробы из кэша, а если
+            кэша нет — объявление адаптера (§4.4).
+        """
+        cache = getattr(self.registry, "cache", None)
+        profile = str(getattr(self.registry, "active_name", "") or "")
+        if cache is None or not profile:
+            # кэша проб нет (§4.4) — значит, верифицировать возможности нечем:
+            # выдумывать деградацию права нет, отдаём объявление адаптера как есть
+            return await client.capabilities()
+        key_name = cache_key(profile, model)
+        cached = cache.get(key_name)
+        if cached is None:
+            if not verifying:
+                # пробовать незачем: инструменты модели не отдаются, а платим мы
+                # запросом и задержкой (§4.4 — проба тогда, когда она что-то меняет)
+                return await client.capabilities()
+            # проба не бросает исключений: её итог — только будущий ответ клиента
+            await probe(client, model=model, cache=cache)
+            cached = cache.get(key_name)
+        # итог пробы авторитетнее объявления адаптера (§4.4): кэш переживает
+        # перезапуск, а `supports` в конфиге человек мог и не поправить
+        caps = cached.capabilities if cached is not None else await client.capabilities()
+        if key_name in self._noticed:
+            return caps
+        self._noticed.add(key_name)
+        notes = caps.degraded_notes()
+        if notes:
+            text = "; ".join(self.tr.t(note) for note in notes)
+            # §6.3: событие пишется в историю вместе с остальными — в «messages»
+            # замечанию не место, оно ушло бы в промпт как реплика
+            await self.bus.emit("notice", session_id, text=text, keys=notes)
+        return caps
 
     @property
     def max_steps(self) -> int:
@@ -212,20 +267,23 @@ class Agent:
         profile = self.registry.profile()
         model = profile.model
         client = self.registry.get()
-        # инструменты отправляем только если модель их умеет (§4.4): иначе она
-        # их выдумывает, а исполнение чужих вызовов — это не деградация, а риск
-        specs: list[ToolSpec] = (
-            [tool.spec for tool in self.runtime.tools] if self.runtime is not None else []
-        )
-        if specs and not (await client.capabilities()).tools:
-            specs = []
         system = await in_thread(self.system_prompt, session_id)
         await in_thread(self.sessions.set_system_prompt, session_id, system)
         await in_thread(self.sessions.set_model, session_id, model)
         projector = StreamProjector(
             self.bus, session_id=session_id, tr=self.tr, model=model, splitter=self.splitter
         )
+        # история диалога ведётся от этой метки (§6.3) — замечание о деградации
+        # обязано попасть в неё, поэтому проба и `notice` идут после
         mark = self.bus.last_seq
+        specs: list[ToolSpec] = (
+            [tool.spec for tool in self.runtime.tools] if self.runtime is not None else []
+        )
+        caps = await self._announce_caps(client, session_id, model, verifying=bool(specs))
+        # инструменты отправляем только если модель их умеет (§4.4): иначе она
+        # их выдумывает, а исполнение чужих вызовов — это не деградация, а риск
+        if specs and not caps.tools:
+            specs = []
         turn = Turn()
         await projector.status("connecting")
         try:

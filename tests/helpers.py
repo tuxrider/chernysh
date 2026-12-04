@@ -165,6 +165,10 @@ class ScriptedServer:
 
     ``/oauth`` обслуживается отдельно (``token``, ``token_status``), остальные
     пути берут следующий ответ из ``responses``.
+
+    ``repeat_last`` — после очереди отдавать последний ответ ещё сколько угодно
+    раз: пригодилось для пробы возможностей (§4.4), которая приходит одна и не
+    должна ломать каждый тест, где важен только основной запрос.
     """
 
     def __init__(
@@ -173,8 +177,11 @@ class ScriptedServer:
         *,
         token: dict[str, Any] | None = None,
         token_status: int = 200,
+        repeat_last: bool = False,
     ) -> None:
         self._responses = list(responses)
+        self.repeat_last = repeat_last
+        self._last: httpx.Response | None = None
         self.token = token if token is not None else default_token()
         self.token_status = token_status
         self.token_calls = 0
@@ -186,9 +193,13 @@ class ScriptedServer:
         if request.url.path.endswith("/oauth"):
             self.token_calls += 1
             return httpx.Response(self.token_status, json=self.token)
-        if not self._responses:
+        if self._responses:
+            response = self._responses.pop(0)
+            self._last = response
+        elif self.repeat_last and self._last is not None:
+            response = self._last
+        else:
             raise AssertionError("ScriptedServer: ответов больше нет, а запрос пришёл")
-        response = self._responses.pop(0)
         self._record_body(request)
         return response
 

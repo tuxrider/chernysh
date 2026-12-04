@@ -43,6 +43,7 @@ EventType = Literal[
     "error",
     "done",
     "explain",
+    "notice",
 ]
 
 StateName = Literal["connecting", "generating", "idle", "cancelled"]

@@ -658,6 +658,9 @@ class Chat:
                     line = str(payload.get("text", ""))
                     self._print(f"{self.tr.t('cli.answer')}{line}" if first else line)
                     first = False
+                case "notice":
+                    # ADR-0013: деградация профиля — строкой статуса, репликой не считается
+                    self._print(str(payload.get("text", "")))
                 case "error":
                     spoken = str(payload.get("spoken", ""))
                     self._print(f"{self.tr.t('cli.error_prefix')}{spoken}")

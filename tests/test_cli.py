@@ -72,7 +72,9 @@ def app_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def local_server(monkeypatch: pytest.MonkeyPatch) -> Iterator[ScriptedServer]:
     """Подменить построение адаптера: запросы уходят в MockTransport."""
-    server = ScriptedServer([sse_response(sse_text("openai_text"))])
+    # `repeat_last`: чат по умолчанию с инструментами, значит первым приходит
+    # пробный запрос §4.4 — он должен получить тот же ответ, а не ловить пустоту
+    server = ScriptedServer([sse_response(sse_text("openai_text"))], repeat_last=True)
     monkeypatch.setattr(ProviderRegistry, "_build", _builder(server))
     yield server
 

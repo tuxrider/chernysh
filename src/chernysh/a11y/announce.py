@@ -496,6 +496,10 @@ class EventSpeaker:
                 text = str(payload.get("text", ""))
                 phrase = _p(self._tr, "speech.explain", {"text": text}, fallback=text)
                 return phrase, "normal", None
+            case "notice":
+                # ADR-0013: деградация профиля — одна реплика за сессию; вне панели,
+                # чтобы слышать её при любом `speech.source` (как ошибку и объяснение).
+                return str(payload.get("text", "")), "normal", None
             case "tool_call":
                 # §8.2: шаг инструмента произносится только на «подробно».
                 if self._ann.verbosity != "detailed":

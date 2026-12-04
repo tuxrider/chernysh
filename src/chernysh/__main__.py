@@ -28,6 +28,7 @@ import typer
 from . import __version__
 from .a11y.announce import pick_backend, screen_reader
 from .a11y.backends.base import BackendUnavailable
+from .a11y.backends.nvda import installed as nvda_installed
 from .config import (
     GIGACHAT_API_BASE,
     ProviderProfile,
@@ -299,6 +300,9 @@ def _speech_row(settings: Settings, tr: Translator) -> Row:
     """
     if settings.speech.source == "sr":
         found = screen_reader()
+        if found == "nvda" and not nvda_installed():
+            # §11 выполняется (молчим, читает терминал), но канала речи у нас нет
+            return Row(tr.t("doctor.speech"), tr.t("doctor.sr_nvda_no_client"), False)
         if found:
             label = tr.t(SPEECH_LABEL_KEYS.get(found, "doctor.backend.unknown"), name=found)
             return Row(tr.t("doctor.speech"), tr.t("doctor.sr_found", label=label))

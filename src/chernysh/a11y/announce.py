@@ -43,6 +43,7 @@ from chernysh.a11y.backends.base import (
 )
 from chernysh.a11y.backends.log import LogBackend
 from chernysh.a11y.backends.nvda import NvdaBackend
+from chernysh.a11y.backends.nvda import running as nvda_running
 from chernysh.a11y.backends.player import PlayerBackend
 from chernysh.a11y.backends.sapi import SapiBackend
 from chernysh.a11y.backends.speechd import SpeechdBackend
@@ -98,6 +99,10 @@ def screen_reader() -> str:
     Chernysh, а не диктор, и «скринридер обнаружен» про них врать не должно.
     Диктор может стоять и молчать в фоне — `testIfRunning` и коннект к speechd
     это ловят, поэтому проба активная, но безопасная: ни одного звука.
+
+    NVDA ищется и без клиентской библиотеки (`nvda_running`): диктор читает
+    терминал сам, и именно ради этого §11 просит нас молчать. Разница между
+    «диктор есть» и «канал `speakText` есть» — в строке `doctor` (ADR-0018).
     """
     for backend in (NvdaBackend(), SpeechdBackend()):
         with contextlib.suppress(Exception):
@@ -106,6 +111,8 @@ def screen_reader() -> str:
                 backend.close()
                 return name
             backend.close()
+    if nvda_running():
+        return "nvda"
     return ""
 
 

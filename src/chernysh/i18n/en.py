@@ -352,6 +352,10 @@ MESSAGES: dict[str, str] = {
     "doctor.speech_off": 'off (speech.source = "off")',
     "doctor.sr_found": "screen reader: {label} reads the terminal (§11)",
     "doctor.sr_none": "no screen reader found: with sr Chernysh stays quiet (§11)",
+    "doctor.sr_nvda_no_client": (
+        "reading the screen: NVDA (§11); speech through NVDA is unavailable — "
+        "nvdaControllerClient64.dll not found"
+    ),
     "doctor.speech_unavailable": "no speech channel available: {reason}",
     "doctor.storage": "History",
     "doctor.storage_empty": "file not created yet",

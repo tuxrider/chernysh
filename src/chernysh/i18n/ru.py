@@ -355,6 +355,10 @@ MESSAGES: dict[str, str] = {
     "doctor.speech": "Речь",
     "doctor.sr_found": "читает экран: {label} (§11)",
     "doctor.sr_none": "диктор не найден: при sr Chernysh молчит, ждёт озвучки терминала (§11)",
+    "doctor.sr_nvda_no_client": (
+        "читает экран: NVDA (§11); речь через NVDA недоступна — "
+        "nvdaControllerClient64.dll не найдена"
+    ),
     "doctor.speech_off": 'выключена (speech.source = "off")',
     "doctor.speech_channel": "говорит Chernysh: {label}",
     "doctor.speech_unavailable": "нет доступного канала речи: {reason}",

@@ -248,6 +248,7 @@ def test_doctor_names_the_detected_screen_reader(
     """§5: доктор говорит, обнаружен ли скринридер — а не верит конфигу на слово."""
     # Arrange
     monkeypatch.setattr("chernysh.__main__.screen_reader", lambda: "nvda")
+    monkeypatch.setattr("chernysh.__main__.nvda_installed", lambda: True)
 
     # Act: ``source`` по умолчанию ``sr`` — говорит диктор, Chernysh молчит (§11)
     result = runner.invoke(app, ["doctor"])
@@ -256,11 +257,32 @@ def test_doctor_names_the_detected_screen_reader(
     assert "Речь: читает экран: NVDA" in result.stdout
 
 
+def test_doctor_says_so_when_the_nvda_client_library_is_missing(
+    runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0018: NVDA читает терминал, но speakText без библиотеки невозможен.
+
+    Строка обязана быть красной: «диктор есть» и «канал речи есть» — разные
+    вещи, и пользователь приёмки П-1 должен видеть, что именно не работает.
+    """
+    # Arrange
+    monkeypatch.setattr("chernysh.__main__.screen_reader", lambda: "nvda")
+    monkeypatch.setattr("chernysh.__main__.nvda_installed", lambda: False)
+
+    # Act
+    result = runner.invoke(app, ["doctor"])
+
+    # Assert
+    assert "nvdaControllerClient64.dll не найдена" in result.stdout
+    assert result.exit_code == EXIT_FAIL
+
+
 def test_doctor_admits_there_is_no_screen_reader(
     runner: CliRunner, app_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Arrange: конфигурация просит ``sr``, а диктора нет — об этом надо сказать
     monkeypatch.setattr("chernysh.__main__.screen_reader", lambda: "")
+    monkeypatch.setattr("chernysh.__main__.nvda_installed", lambda: False)
 
     # Act
     result = runner.invoke(app, ["doctor"])

@@ -240,6 +240,120 @@ def test_nvda_dll_name_matches_the_installer() -> None:
     assert nvda_mod.DLL_NAME == "nvdaControllerClient64.dll"
 
 
+def test_nvda_process_name_is_the_launcher() -> None:
+    # Assert: по этому имени ищем диктор в списке процессов (§11, ADR-0018)
+    assert nvda_mod.PROCESS == "nvda.exe"
+
+
+@pytest.mark.parametrize(
+    ("names", "found"),
+    [
+        (["nvda.exe", "python.exe"], True),
+        (["NVDA.EXE"], True),
+        (["nvidiaOverlay.exe"], False),
+        ([], False),
+    ],
+    ids=["running", "case-insensitive", "similar-name", "absent"],
+)
+def test_running_looks_at_the_process_not_at_the_library(names: list[str], found: bool) -> None:
+    # Act / Assert: `probe` подменяет список процессов (§14)
+    assert nvda_mod.running(lambda: names) is found
+
+
+def test_running_without_windows_says_no() -> None:
+    # Act / Assert: нет Toolhelp32 — «не видим», а не падение (§17.8)
+    assert nvda_mod.running() in (True, False)
+
+
+class _FakeKey:
+    """Ключ реестра-заглушка: настоящий `winreg` поддерживает `with`."""
+
+    def __enter__(self) -> str:
+        return "NVDA"
+
+    def __exit__(self, *exc: object) -> bool:
+        return False
+
+
+class FakeWinreg:
+    """Минимум `winreg` для проверки поиска каталога NVDA (замер 2026-12-04)."""
+
+    HKEY_LOCAL_MACHINE = "HKLM"
+    HKEY_CURRENT_USER = "HKCU"
+
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+
+    def OpenKey(self, hive: str, name: str) -> _FakeKey:
+        if not self.values:
+            raise OSError(2, "нет такого ключа")
+        return _FakeKey()
+
+    def QueryInfoKey(self, key: str) -> tuple[int, int, int]:
+        return (0, len(self.values), 0)
+
+    def EnumValue(self, key: str, index: int) -> tuple[str, str, int]:
+        name = list(self.values)[index]
+        return (name, self.values[name], 1)
+
+
+def test_install_folder_prefers_install_dir_over_display_icon() -> None:
+    """Замер NVDA 2026-1.1: `DisplayIcon` ведёт в `images\\nvda.ico` (ADR-0018).
+
+    Один шаг вверх от него давал `C:\\Program Files\\NVDA\\images`, где
+    библиотеки нет, — и диктор считался ненайденным.
+    """
+    # Arrange
+    reg = FakeWinreg(
+        {
+            "DisplayName": "NVDA 2026.1.1",
+            "DisplayIcon": r"C:\Program Files\NVDA\images\nvda.ico",
+            "InstallDir": r"C:\Program Files\NVDA",
+        }
+    )
+
+    # Act
+    folders = nvda_mod._install_folders(reg, reg.HKEY_LOCAL_MACHINE)
+
+    # Assert: сначала корень установки, потом остальные уровни от иконки
+    assert folders[0] == r"C:\Program Files\NVDA"
+    assert r"C:\Program Files\NVDA\images" in folders
+
+
+def test_install_folder_without_registry_keys_is_empty() -> None:
+    # Arrange
+    reg = FakeWinreg({})
+
+    # Act / Assert
+    assert nvda_mod._install_folders(reg, reg.HKEY_LOCAL_MACHINE) == []
+
+
+def test_parents_walks_up_to_the_root() -> None:
+    # Act
+    parents = nvda_mod._parents(r"C:\Program Files\NVDA\images\nvda.ico")
+
+    # Assert: файлы над каталогом, «точка в имени каталогом» — не ошибка пути
+    assert parents[:2] == [r"C:\Program Files\NVDA\images", r"C:\Program Files\NVDA"]
+
+
+def test_installed_follows_the_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`installed` — только про библиотеку; запущен ли диктор, решает `running`."""
+    # Arrange: библиотека есть и умеет speakText
+    monkeypatch.setattr(nvda_mod, "_load", lambda name: FakeClient())
+
+    # Act / Assert
+    assert nvda_mod.installed() is True
+
+    # Arrange: библиотеки нет
+    def boom(name: str) -> object:
+        raise FileNotFoundError(name)
+
+    monkeypatch.setattr(nvda_mod, "_load", boom)
+
+    # Act / Assert
+    assert nvda_mod.installed() is False
+
+
 class FakeClient:
     """Минимум `nvdaControllerClient64.dll` для тестов."""
 
@@ -447,13 +561,16 @@ class _Channel:
         self._log.append(f"close:{self.name}")
 
 
-def _patch_readers(monkeypatch: pytest.MonkeyPatch, *, nvda: bool, speechd: bool) -> list[str]:
-    """Подменить оба дикторских канала; вернуть журнал вызовов."""
+def _patch_readers(
+    monkeypatch: pytest.MonkeyPatch, *, nvda: bool, speechd: bool, process: bool = False
+) -> list[str]:
+    """Подменить оба дикторских канала и пробу процесса; вернуть журнал вызовов."""
     log: list[str] = []
     monkeypatch.setattr(announce, "NvdaBackend", lambda: _Channel("nvda", alive=nvda, log=log))
     monkeypatch.setattr(
         announce, "SpeechdBackend", lambda: _Channel("speechd", alive=speechd, log=log)
     )
+    monkeypatch.setattr(announce, "nvda_running", lambda: process)
     return log
 
 
@@ -483,3 +600,19 @@ def test_screen_reader_closes_what_it_probed(monkeypatch: pytest.MonkeyPatch) ->
 
     # Assert: первый ответ победил, второй канал не тронут
     assert log == ["probe:nvda", "close:nvda"]
+
+
+def test_screen_reader_believes_the_process_without_a_client_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-0018: `nvdaControllerClient64.dll` не ставится вместе с NVDA.
+
+    Без неё канал `speakText` мертв, но диктор читает терминал — а это ровно то,
+    ради чего §11 просит Chernysh молчать. Значит, «скринридер обнаружен» должно
+    звучать и по процессу.
+    """
+    # Arrange
+    _patch_readers(monkeypatch, nvda=False, speechd=False, process=True)
+
+    # Act / Assert
+    assert announce.screen_reader() == "nvda"

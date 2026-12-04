@@ -40,7 +40,7 @@ uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 816 зелёных, ~30 с
+uv run pytest -q          # 821 зелёный, ~30 с
 uv run chernysh doctor
 ```
 
@@ -92,6 +92,42 @@ git -c credential.helper= -c "credential.helper=store --file=$env:TEMP\sc-git-cr
 Старые объекты (с `api.yml`) на форке могут оставаться до его housekeeping: сами
 рефы указывают уже на чистую историю, но прямой запрос старого SHA теоретически
 возможен, пока SourceCraft не соберёт мусор.
+
+## Прогон против живого GigaChat (2026-12-04)
+
+Сертификат: **`Russian Trusted Root CA`** (C=RU, O=The Ministry of Digital
+Development and Communications), срок 2022-03-01 → 2032-02-27. Он найден не
+«по гуглу», а по AIA самой цепочки: `api.giga.chat` отдаёт лист и
+`Russian Trusted Sub CA` (выдан Root’ом, serial 1005, срок 2024-07-15 →
+2029-07-19), а в его `caIssuers` лежат два официальных пункта выдачи НУЦ:
+
+```
+http://nuc-cdp.digital.gov.ru/cdp/rootca_ssl_rsa2022.crt
+http://nuc-cdp.voskhod.ru/cdp/rootca_ssl_rsa2022.crt
+```
+
+Файл (PEM, 2088 байт, самозавершённый: SKI == AKI `E1:D1:81:E5:…:2C:87`),
+SHA-256:
+
+```
+936a43fea6e8e525bcc0f81acd9c3d21b4fc4b9b68acea7906d698005afc6504
+```
+
+Проверено, а не скачано на веру: `openssl verify -CAfile root -untrusted subca leaf`
+→ OK и для `api.giga.chat:443`, и для `ngw.devices.sberbank.ru:9443`. Лежит в
+`packaging/certs/russian_trusted_root_ca.pem`, в `.gitignore` (якорь доверия в
+репозиторий не кладётся). После этого `doctor`: `CA-бандл … — в комплекте пакета`,
+`Токен: получен, истекает через 1799 секунд`.
+
+Что пришлось починить по ходу (ADR-0020):
+
+* живой v2 кладёт текст в верхний `messages[].content[].text`, а не в
+  `choices[].delta` — при HTTP 200 был «Модель не вернула текста»; парсер читает
+  обе формы, `*.done` не озвучивается дважды;
+* `POST /tokens/count` на тарифе PERS отвечает `403` от nginx — счётчик
+  вспомогательный (§6.1.1), отказ больше не роняет ход и не зовётся повторно;
+* в запросе v2 `content` обязан быть массивом `[{text}]` (строка → `400`), что и
+  так делал адаптер — подтверждено замером, §19.6 закрыт частично.
 
 ## Что сделано в этом подходе (седьмой инструмент)
 

@@ -35,3 +35,6 @@ api.yml
 # Экспорты сессии (просмотр истории) — не часть поставки (ТЗ §17.9)
 pi-session-*.html
 pi-session-*.jsonl
+
+# Корневой сертификат НУЦ — доверенный якорь, в репозиторий не кладётся (ADR-0004, packaging/certs/README.md)
+packaging/certs/*.pem

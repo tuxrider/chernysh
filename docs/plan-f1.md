@@ -40,15 +40,15 @@
 ## Итог Ф1 (выполнено 2026-12-03)
 
 Шаги 1–10 закрыты коммитами в `D:/PROJECT/chernysh`:
-`6b25ba4` chunker → `d6ae970` speakable → `0e34b0b`+`626cc89` backends/announce/
-EventSpeaker → `a5a6640` keys.py+docs/keys.md → `058020e` core/session.py →
-`176f9bf` core/export.py → `838a903` core/agent.py+events chunker →
-`2f2e5ec`/`c16e9dc`/`2be3475` frontends/cli чат → `a090386` golden §8.2+П-1 →
-`74eed37` docs (speech.md, README, PR-шаблон, TZ §3/§19/§2)
-`f99ae36` fix: очередь речи гоняется в фоновом потоке + флаг `--speech-backend`
+`c9a2f26` chunker → `f9b1eb6` speakable → `c62306c`+`90226fd` backends/announce/
+EventSpeaker → `5a6c04c` keys.py+docs/keys.md → `0179bcc` core/session.py →
+`2cd922d` core/export.py → `77aa773` core/agent.py+events chunker →
+`2f2e5ec`/`47c49f5`/`5112ebd` frontends/cli чат → `4aa2c44` golden §8.2+П-1 →
+`601910f` docs (speech.md, README, PR-шаблон, TZ §3/§19/§2)
+`c55efa6` fix: очередь речи гоняется в фоновом потоке + флаг `--speech-backend`
  (реальный CLI молчал: `Announcer` создавался с `auto_drain=False`, а `start()`
  никто не звал); ADR-0011, TZ §5/§19 п. 23
-`476a858` fix: `doctor` печатает строки `Речь:` и `История:` (§5 требовал, в Ф0
+`2d74f80` fix: `doctor` печатает строки `Речь:` и `История:` (§5 требовал, в Ф0
  остались мёртвые ключи `doctor.*_note`)
 
 ADR-0007…ADR-0012 написаны. Gates: 610 pytest, ruff check/format, mypy (27 файлов
@@ -72,14 +72,14 @@ strict) — зелено. UTF-8 stdout закрыт в `frontends/cli.use_utf8` 
 `core, a11y, config.py, i18n`; ruff line-length 100; ядро без ветвлений по имени провайдера.
 
 ## Статус (2026-12-03): шаги 1–10 закрыты, Ф1 ждёт ручной приёмки
-Коммиты: 6b25ba4 (chunker) → d6ae970 (speakable) → 0e34b0b + 626cc89 (announce,
-бэкенды, EventSpeaker + источник речи по §9) → a5a6640 (a11y/keys.py + docs/keys.md)
-→ 058020e (core/session.py: история, поиск, retention) → 176f9bf (core/export.py)
-→ 838a903 (core/agent.py + события → чанкер) → 2f2e5ec (frontends/cli.py, line-mode)
-→ 2be3475 (ask через Chat, Ctrl+C) → 850ddcc (кэш пробы в data.db, §4.4) → a090386
-(golden §8.2 + П-1 1–4, 8–10) → 74eed37 (docs) → 3be3c60 (doctor: состояние кэша)
-→ bdb8da2 (согласование чисел в речи) → 7d3c18c (entry point + UTF-8 во всех потоках)
-→ 9d20e0f (порядок urgent) → bfeadb7 (озвученная подсказка первого запуска).
+Коммиты: c9a2f26 (chunker) → f9b1eb6 (speakable) → c62306c + 90226fd (announce,
+бэкенды, EventSpeaker + источник речи по §9) → 5a6c04c (a11y/keys.py + docs/keys.md)
+→ 0179bcc (core/session.py: история, поиск, retention) → 2cd922d (core/export.py)
+→ 77aa773 (core/agent.py + события → чанкер) → 2f2e5ec (frontends/cli.py, line-mode)
+→ 5112ebd (ask через Chat, Ctrl+C) → 2410aea (кэш пробы в data.db, §4.4) → 4aa2c44
+(golden §8.2 + П-1 1–4, 8–10) → 601910f (docs) → df4ac69 (doctor: состояние кэша)
+→ 804c86e (согласование чисел в речи) → 308a41e (entry point + UTF-8 во всех потоках)
+→ 437a5bf (порядок urgent) → 2adafe5 (озвученная подсказка первого запуска).
 
 Что дала живая проверка (автоматика этого не ловит):
 - консоль Windows:Typer печатал справку группы в OEM → скрипт обязан звать `main`;

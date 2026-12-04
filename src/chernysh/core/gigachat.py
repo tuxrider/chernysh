@@ -555,7 +555,7 @@ class GigaChatProvider:
                 self.last_drop_count = parser.dropped
                 return
             except _HttpStatus as http_error:
-                if self._needs_fallback(http_error, protocol, emitted):
+                if self._needs_fallback(http_error, protocol, emitted, payload):
                     raise _ProtocolUnsupported(protocol) from http_error
                 error = self._map_http(http_error)
                 if emitted or not error.retryable or attempts >= error.retry_attempts:
@@ -569,13 +569,22 @@ class GigaChatProvider:
                 attempts += 1
                 await self._sleep(self._backoff(attempts, error))
 
-    def _needs_fallback(self, error: _HttpStatus, protocol: str, emitted: int) -> bool:
-        return (
-            emitted == 0
-            and protocol == "v2"
-            and self.profile.protocol == "auto"
-            and error.status in PROTOCOL_FALLBACK_STATUSES
-        )
+    def _needs_fallback(
+        self, error: _HttpStatus, protocol: str, emitted: int, payload: dict[str, Any]
+    ) -> bool:
+        """Запасной протокол — только когда v2 не понял запрос, а не его содержимое.
+
+        422 на живой машине приходит и как «такого поля в v2 нет», и как «наш
+        результат функции — не JSON» (ADR-0021). Второе запасным протоколом не
+        лечится: в истории есть `function_call`/`function_result`, значит круг
+        инструментов правильный и ошибку надо показать честно, а не прятать её за
+        «Модель недоступна. Выберите другую».
+        """
+        if emitted or protocol != "v2" or self.profile.protocol != "auto":
+            return False
+        if error.status not in PROTOCOL_FALLBACK_STATUSES:
+            return False
+        return not _has_tool_history(payload)
 
     async def _stream_once(
         self, path: str, payload: dict[str, Any], parser: StreamParser
@@ -758,13 +767,49 @@ class GigaChatProvider:
 # --- маппинг сообщений в формат протокола -----------------------------------
 
 
+def _has_tool_history(payload: dict[str, Any]) -> bool:
+    """Есть ли в истории инструментальный круг: вызов функции или её результат.
+
+    Только сообщения, но не поле `tools`: 422 на запросе с инструментами — это как
+    раз сигнал «v2 этих моделей инструменты не умеют», и запасной переход на v1 тут
+    нужен (§4.2). А 422 внутри круга — это форма нашего результата, запасной
+    протокол её не исправит (ADR-0021).
+    """
+    for message in payload.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        if message.get("function_call") or message.get("tool_calls"):
+            return True
+        if str(message.get("role", "")) in ("function", "tool"):
+            return True
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            isinstance(part, dict) and ("function_result" in part or "function_call" in part)
+            for part in content
+        ):
+            return True
+    return False
+
+
+def _result_json(text: str) -> str:
+    """Результат функции для сервера: только валидный JSON (§4.1, ADR-0021).
+
+    Замер 2026-12-04: GigaChat на обоих протоколах отвергает текстовый результат —
+    v2 отвечает `422 invalid function result … JSON parse error`, v1 — `400
+    invalid JSON syntax`. Оборачиваем без потерь: `{"text": …}`.
+    """
+    return json.dumps({"text": text}, ensure_ascii=False)
+
+
 def _v1_message(message: Message) -> dict[str, Any]:
     role = "function" if message.role == "tool" else message.role
-    payload: dict[str, Any] = {"role": role, "content": message.content}
+    content = message.content if role != "function" else _result_json(message.content)
+    payload: dict[str, Any] = {"role": role, "content": content}
     if role == "function":
         payload["name"] = message.function_name or message.name or ""
     if message.tool_calls:
         call = message.tool_calls[0]
+        # `arguments` остаётся объектом: строкой сервер отвечает 400 (замер ADR-0021)
         payload["function_call"] = {"name": call.name, "arguments": call.arguments}
         if call.id:
             payload["functions_state_id"] = call.id
@@ -773,11 +818,13 @@ def _v1_message(message: Message) -> dict[str, Any]:
 
 def _v2_message(message: Message) -> dict[str, Any]:
     if message.role == "tool":
+        # роль остаётся `tool` (замер: v2 принимает и `tool`, и `function`), а вот
+        # `result` обязан быть JSON — текстом сервер отвечает 422 (ADR-0021)
         content: list[dict[str, Any]] = [
             {
                 "function_result": {
                     "name": message.function_name or message.name or "",
-                    "result": message.content,
+                    "result": _result_json(message.content),
                 }
             }
         ]

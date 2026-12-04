@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import pytest
 
-from chernysh.core.gigachat import GigaChatProvider
-from chernysh.core.provider import Capabilities, ProviderError
+from chernysh.core.gigachat import GigaChatProvider, _has_tool_history
+from chernysh.core.provider import Capabilities, Message, ProviderError
 from tests.helpers import (
     GREETING,
     chat_error,
@@ -346,3 +347,78 @@ def test_v2_done_replay_is_not_spoken_twice(make_gigachat: Giga) -> None:
     # Assert
     assert text_of(events) == "Август"
     assert types(events).count("delta") == 1
+
+
+# --- круг инструментов на проводе (замер 2026-12-04, ADR-0021) --------------------
+
+
+def test_v2_function_result_is_json(make_gigachat: Giga) -> None:
+    # Arrange
+    provider = make_gigachat([sse_response(sse_text("gigachat_v2_text"))], protocol="v2")
+
+    # Act
+    collect(provider, request_with_tool_result())
+
+    # Assert: текстом сервер результат не принимает — 422 «JSON parse error»
+    part = provider.server.last_body["messages"][-1]["content"][0]["function_result"]
+    assert part["name"] == "get_weather"
+    assert json.loads(part["result"]) == {"text": '{"temp": 12}'}
+
+
+def test_v1_function_content_is_json(make_gigachat: Giga) -> None:
+    # Arrange
+    provider = make_gigachat([sse_response(sse_text("gigachat_v1_text"))], protocol="v1")
+
+    # Act
+    collect(provider, request_with_tool_result())
+
+    # Assert: v1 требует роль `function` и тот же JSON (400 на текст)
+    message = provider.server.last_body["messages"][-1]
+    assert message["role"] == "function" and message["name"] == "get_weather"
+    assert json.loads(message["content"]) == {"text": '{"temp": 12}'}
+
+
+def test_plain_text_result_survives_the_wrap(make_gigachat: Giga) -> None:
+    # Arrange: обычный результат инструмента — человекочитаемая строка, не JSON
+    request = user_request().model_copy(
+        update={
+            "messages": [
+                Message(
+                    role="tool",
+                    content="Файл вне песочницы: ../secret.txt",
+                    function_name="read_file",
+                )
+            ]
+        }
+    )
+    provider = make_gigachat([sse_response(sse_text("gigachat_v2_text"))], protocol="v2")
+
+    # Act
+    collect(provider, request)
+
+    # Assert: текст не потерялся и не сломал запрос
+    result = provider.server.last_body["messages"][-1]["content"][0]["function_result"]["result"]
+    assert json.loads(result)["text"] == "Файл вне песочницы: ../secret.txt"
+
+
+def test_tool_history_blocks_the_protocol_fallback() -> None:
+    """422 «нет такого поля в v2» — фолбэк; 422 внутри круга — ошибка (§4.2)."""
+    # Arrange
+    plain = {
+        "messages": [{"role": "user", "content": [{"text": "привет"}]}],
+        "tools": [{"functions": {}}],
+    }
+    round_two = {
+        "messages": [
+            {"role": "user", "content": [{"text": "погоди?"}]},
+            {"role": "assistant", "content": [{"function_call": {"name": "get_weather"}}]},
+            {
+                "role": "tool",
+                "content": [{"function_result": {"name": "get_weather", "result": "{}"}}],
+            },
+        ]
+    }
+
+    # Act / Assert
+    assert _has_tool_history(round_two) is True
+    assert _has_tool_history(plain) is False

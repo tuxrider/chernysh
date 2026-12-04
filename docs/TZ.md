@@ -153,6 +153,7 @@ class LLMProvider(Protocol):
 | Поток v1 | SSE `data: {...}` … `data: [DONE]` | 2035 |
 | Поток v2 | SSE `event: response.message.delta` / `response.message.done` (+ `response.tool.in_progress`, `response.tool.completed`), **без `[DONE]`** | 1454 |
 | Ответ v2 (живой) | `GigaChat-2:2.0.30.01` кладёт текст в верхний `messages[].content[].text`, а не в `choices[].delta`, как в примере спеки; `content` в запросе обязан быть массивом — строка даёт `400 invalid JSON syntax`. Обе формы читаются, ADR-0020 | замер 2026-12-04 |
+| Второй круг (живой) | результат функции — только валидный JSON (`{"text": …}`); `arguments` возвращается объектом; `function_result` без парного `assistant{function_call}` отвергается (422). ADR-0021 | замер 2026-12-04 |
 | Файлы | `GET /files` (список), `POST /files` (multipart `file`, `purpose=general`) → `id`; в сообщении `attachments: [{file_id, access:"private"}]` (v1) или `content[].files` (v2); `GET /files/{file}` (метаданные), `GET /files/{file_id}/content`, удаление — `POST /files/{file}/delete` (не `DELETE`); поддерживаются txt/pdf/docx/epub/xlsx, изображения, аудио mp3/wav/ogg/opus/m4a/webm | 564, 620, 760, 819, 856 |
 | Прочее | `GET /models`, `GET /models/{model}`, `GET /balance`, `POST /tokens/count`, `POST /embeddings`, `POST /functions/validate`, `GET/POST /batches`, `GET /ai/check` | 494, 920, 424, 352, 1170, 1343, 1247, 1122 |
 | Заголовки | `X-Client-ID`, `X-Request-ID`, `X-Session-ID`, `User-Agent` (рекомендуется, помогает избежать ошибки авторизации) | 256+ |
@@ -812,6 +813,12 @@ DoD задачи (все пункты обязательны): код + типы
   провайдера): счётчик токенов — вспомогательный (§6.1.1), поэтому отказ больше не
   роняет ход: агент уходит на оценку `len//4` (§4.3) и перестаёт звать счётчик до
   конца диалога (ADR-0020).
+- **38. Второй круг инструментов живьём не проходил**: GigaChat принимает результат
+  функции только как валидный JSON (`422 invalid function result … JSON parse error`
+  на текст, в v1 — `400`), а `PROTOCOL_FALLBACK_STATUSES` (§4.2) съедал этот 422 как
+  «v2 не подходит» и пользователь слышал «Модель недоступна. Выберите другую».
+  Результат оборачивается `{"text": …}`, `arguments` возвращается объектом, фолбэк
+  больше не применяется к запросу с начатым кругом (ADR-0021).
 
 
 1. Какие модели реально принимают аудио-вложения (`modalities` в `/models`) — влияет на Ф5 и на выбор ASR.

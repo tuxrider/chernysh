@@ -10,10 +10,17 @@
 
 ## Статус
 
-Фаза **Ф1 — line-mode и речь** (ТЗ §16) сделана: интерактивный чат
+Фаза **Ф2 — инструменты** (ТЗ §16) сделана: шесть инструментов §7 (`list_dir`,
+`read_file`, `write_file`, `edit_file`, `search`, `run_shell`) в песочнице,
+подтверждения с diff-черновком и таймаутом 120 с, `/tools`, `/allow`, `/deny`,
+озвученная деградация профиля, если модель не умеет вызовы (ADR-0013).
+Рукописная приёмка П‑1 шаги 5–7 на живом NVDA/Orca — `docs/acceptance-p1-f2.md`.
+Дальше — Ф3 (web GUI), Ф4 (ход работы, TUI).
+
+Фаза **Ф1 — line-mode и речь**: интерактивный чат
 `chernysh chat` с печатью по предложениям, слэш-командами §9, историей
 ввода, речевым выводом (NVDA / SAPI / speechd / журнал) и `speech.log` для
-приёмки. Дальше — Ф2 (инструменты), Ф3 (web GUI), Ф4 (ход работы, TUI).
+приёмки.
 
 Фаза **Ф0 — скелет**: конфигурация, `doctor`, провайдеры GigaChat и
 OpenAI-совместимый, проба возможностей, `chernysh ask`.
@@ -25,15 +32,18 @@ uv sync                                   # зависимости, Python 3.12
 uv run chernysh doctor                     # диагностика: конфиг, CA, keyring, речь, история
 uv run chernysh config set-key --profile gigachat   # ключ авторизации, ввод без эха
 uv run chernysh chat                       # диалог: Enter — отправить, Ctrl+C — стоп
-uv run chernysh chat --speech on           # то же, с озвучкой ответа
+uv run chernysh chat --no-tools            # тот же чат без инструментов §7
+uv run chernysh chat --sandbox D:/proj     # корень песочницы и рабочая папка
 uv run chernysh ask "Привет"               # один запрос со стримом
 uv run chernysh ask --provider local "Привет"       # любой OpenAI-совместимый сервер
 ```
 
 В чате: `/help` — все команды (и озвучивается), `/speak on|off|answer|trace`,
-`/verbosity brief|normal|detailed`, `/repeat`, `/save md|txt|html`, `/quit`.
-Клавиши `F1`–`F9` — в [docs/keys.md](docs/keys.md), речь — в
-[docs/speech.md](docs/speech.md).
+`/verbosity brief|normal|detailed`, `/tools`, `/allow read_file`, `/repeat`,
+`/save md|txt|html`, `/quit`. На вопрос подтверждения — `да`/`нет`/`объясни`
+или `Esc` = «нет». Клавиши `F1`–`F9` — в [docs/keys.md](docs/keys.md), речь — в
+[docs/speech.md](docs/speech.md), инструменты и песочница — в
+[docs/tools.md](docs/tools.md).
 
 ## Где что лежит
 

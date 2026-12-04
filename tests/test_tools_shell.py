@@ -77,7 +77,7 @@ def test_split_command_keeps_windows_paths_whole() -> None:
 
 @pytest.mark.parametrize("wrapper", ["sh -c 'rm -rf /'", "cmd /c dir", "powershell -Command ls"])
 def test_shells_and_wrappers_are_refused(wrapper: str, ctx, tools) -> None:
-    # Act / Assert: §7 требует argv без шелла — обёртка обходит весь sandbox (§7, ADR-0013)
+    # Act / Assert: §7 требует argv без шелла — обёртка обходит весь sandbox (§7, ADR-0014)
     with pytest.raises(ToolError) as seen:
         tools(RUN_SHELL).run({"command": wrapper}, ctx)
     assert seen.value.code == "validation"

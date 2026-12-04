@@ -418,11 +418,15 @@ def _normalize(answer: Decision | str | None) -> Decision:
 
 
 def _domain_of(args: dict[str, Any]) -> str:
-    """Хост из аргумента `url` — ключ политики «первый домен» (§7)."""
+    """Хост из аргумента `url` — ключ политики «первый домен» (§7).
+
+    Порт в ключ не входит: разрешение дают домену, а не порту — иначе каждый
+    `https://host:8443` спрашивался бы заново (ADR-0016).
+    """
     from urllib.parse import urlsplit
 
     with contextlib.suppress(Exception):
-        return urlsplit(str(args.get("url", ""))).netloc.lower()
+        return (urlsplit(str(args.get("url", ""))).hostname or "").lower()
     return ""
 
 

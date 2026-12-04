@@ -22,7 +22,15 @@ from tests.test_cli_chat import (
     make_chat,
 )
 
-TOOL_NAMES = ("list_dir", "read_file", "write_file", "edit_file", "search", "run_shell")
+TOOL_NAMES = (
+    "list_dir",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "search",
+    "run_shell",
+    "web_fetch",
+)
 
 
 def tool_chat(
@@ -314,7 +322,7 @@ def test_unknown_tool_name_is_an_error_not_a_crash(tmp_path: Any) -> None:
     assert "teleport" in out.getvalue()
 
 
-def test_tools_lists_the_six_names(tmp_path: Any) -> None:
+def test_tools_lists_the_seven_names(tmp_path: Any) -> None:
     # Arrange
     chat, _, out, _ = tool_chat(tmp_path, [], lines=[])
 

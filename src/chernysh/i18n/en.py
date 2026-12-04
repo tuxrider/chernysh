@@ -82,6 +82,7 @@ MESSAGES: dict[str, str] = {
     # --- §3: what to say for bus events (a11y/announce.py) ---
     "speech.explain": "Let me explain. {text}",
     "status.connecting": "Connecting.",
+    "pane.sessions": "Dialogs",
     "pane.dialog": "Dialogue",
     "pane.trace": "Work log",
     "pane.answer": "Answer",
@@ -213,6 +214,8 @@ MESSAGES: dict[str, str] = {
     "cli.request_cancelled": "Request cancelled, partial answer kept.",
     "cli.ask_usage": "Pass the request text or pipe it into stdin.",
     "cli.no_sandbox": "There is no sandbox {path} — point to a directory or drop --sandbox.",
+    "web.url": "Open {url} in the browser — the Chernysh window, same keys (TZ §10).",
+    "web.missing": "The web extra is missing. Install chernysh[web]: uv sync --extra web.",
     "cli.need_approve": "--approve is always, writes or never; got {value}.",
     "cli.partial_saved": "The draft answer stays in history.",
     "cli.no_response": "The model returned no text.",

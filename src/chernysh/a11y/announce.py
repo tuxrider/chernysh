@@ -30,7 +30,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 from chernysh.a11y.backends.base import (
     PANE_KEYS,
@@ -582,6 +582,36 @@ def pane_label(pane: Pane, tr: Translator | None = None) -> str:
     return (tr if tr is not None else translator()).t(PANE_KEYS[pane])
 
 
+def pane_summary(
+    pane: str,
+    tr: Translator,
+    *,
+    steps: int = 0,
+    errors: int = 0,
+    sentences: int = 0,
+    entries: int = 0,
+) -> str:
+    """Сводка панели для `#announcer` и `F6` (§10.3 п. 6, golden §8.2).
+
+    «Панель Ход работы. Двенадцать шагов, две ошибки.» — числа словами до 20
+    (§8 п. 4), род и падеж берёт каталог (`unit.step`, `unit.error`); пустая
+    панель называется пустой, а не «нулём».
+    """
+    bits: list[str] = []
+    for unit, value in (
+        ("step", steps),
+        ("error", errors),
+        ("sentence", sentences),
+        ("entry", entries),
+    ):
+        if value:
+            bits.append(tr.count(f"unit.{unit}", value))
+    label = pane_label(cast("Pane", pane), tr)
+    if not bits:
+        return tr.t("speech.panel_empty", pane=label)
+    return tr.t("speech.panel_summary", pane=label, summary=", ".join(bits))
+
+
 def _p(
     tr: Translator,
     key: str,
@@ -631,5 +661,6 @@ __all__ = [
     "EventSpeaker",
     "auto_backends",
     "pane_label",
+    "pane_summary",
     "pick_backend",
 ]

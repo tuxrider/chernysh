@@ -409,14 +409,29 @@ def test_chat_runs_and_later_phases_stay_honest(
 ) -> None:
     # Act: chat молчит (--speech off) и сразу ловит EOF
     live = runner.invoke(app, ["chat", "--speech", "off"], input="")
-    phases = [runner.invoke(app, [command]) for command in ("web", "tui")]
 
-    # Assert: Ф1 работает, Ф3/Ф4 честно называют свою фазу (ТЗ §16)
+    # Assert: Ф1 работает, Ф4 честно называет свою фазу (ТЗ §16)
     assert live.exit_code == 0
     assert "local" in live.stdout and "/help" in live.stdout
-    assert [result.exit_code for result in phases] == [64, 64]
-    assert all("фаза" in result.stdout for result in phases)
+    tui = runner.invoke(app, ["tui"])
+    assert tui.exit_code == 64
+    assert "фаза" in tui.stdout
     assert (tmp_path / "appdata" / "Chernysh" / "data.db").is_file()
+
+
+def test_web_command_is_no_longer_a_phase_stub(runner: CliRunner) -> None:
+    """Ф3 началась: `web` больше не «придёт позже» — но и сервер не поднимает.
+
+    Проверка идёт по `--help`: реальный запуск слушал бы порт, и тест вис
+    (`tests/test_web_server.py` проверяет маршруты через ASGI-транспорт).
+    """
+    # Act
+    result = runner.invoke(app, ["web", "--help"])
+
+    # Assert: команда живая, флаги §10/§15 на месте
+    assert result.exit_code == 0
+    assert "--port" in result.stdout and "--open" in result.stdout
+    assert "фаза" not in result.stdout
 
 
 def test_ask_reads_prompt_from_stdin(

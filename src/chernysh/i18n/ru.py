@@ -52,6 +52,7 @@ MESSAGES: dict[str, str] = {
     # --- §3: что говорить на события шины (a11y/announce.py) ---
     "speech.explain": "Поясняю. {text}",
     "status.connecting": "Подключаюсь.",
+    "pane.sessions": "Диалоги",
     "pane.dialog": "Диалог",
     "pane.trace": "Ход работы",
     "pane.answer": "Ответ",
@@ -263,6 +264,8 @@ MESSAGES: dict[str, str] = {
     ),
     "cli.new_dialog": "Новый диалог",
     "cli.no_sandbox": "Песочницы {path} нет — укажите каталог или уберите --sandbox.",
+    "web.url": "Откройте в браузере {url} — окно Chernysh, клавиши те же (ТЗ §10).",
+    "web.missing": "Нет зависимостей окна. Установите chernysh[web]: uv sync --extra web.",
     "cli.need_approve": "--approve бывает always, writes или never; пришло {value}.",
     "cli.export.model": "Модель",
     "cli.export.masked": "«скрыто»",

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chernysh</title>
+    <link rel="stylesheet" href="/static/app.css" />
+  </head>
+  <body>
+    <a class="skip" href="#prompt">Перейти к полю ввода</a>
+
+    <header role="banner">
+      <p id="conn" role="status" aria-live="off">Готов</p>
+      <p id="profile"></p>
+    </header>
+
+    <div class="layout">
+      <nav id="sessions" aria-labelledby="h-sessions" tabindex="0">
+        <h2 id="h-sessions">Диалоги</h2>
+        <ul role="list" id="session-list"></ul>
+      </nav>
+
+      <main id="dialog" aria-labelledby="h-dialog" tabindex="0">
+        <h2 id="h-dialog">Диалог</h2>
+        <ol id="messages" role="log" aria-live="off" aria-relevant="additions"></ol>
+        <form id="composer">
+          <label for="prompt">Сообщение</label>
+          <textarea id="prompt" aria-describedby="hint" rows="3"></textarea>
+          <p id="hint">Отправить — Control плюс Enter. Остановить — Escape.</p>
+          <button type="submit">Отправить</button>
+        </form>
+        <div
+          id="approval"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="approval-title"
+          aria-describedby="approval-detail"
+          hidden
+        >
+          <p id="approval-title"></p>
+          <p id="approval-detail"></p>
+          <pre id="approval-lines"></pre>
+          <button type="button" id="approval-yes" value="1">Да</button>
+          <button type="button" id="approval-no" value="2">Нет</button>
+          <button type="button" id="approval-explain" value="3">Объясни</button>
+        </div>
+      </main>
+
+      <section id="trace" aria-labelledby="h-trace" tabindex="0">
+        <h2 id="h-trace">Ход работы</h2>
+        <ol role="log" aria-live="off" aria-relevant="additions" id="trace-list"></ol>
+      </section>
+
+      <section id="answer" aria-labelledby="h-answer" tabindex="0">
+        <h2 id="h-answer">Ответ</h2>
+        <ol aria-live="off" aria-relevant="additions" id="answer-list"></ol>
+        <p>
+          <button type="button" id="copy">Копировать всё</button>
+          <button type="button" id="explain">Объяснить</button>
+        </p>
+      </section>
+    </div>
+
+    <p id="announcer" role="status" aria-live="polite" class="sr-only"></p>
+    <p id="alerts" role="alert" aria-live="assertive" class="sr-only"></p>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

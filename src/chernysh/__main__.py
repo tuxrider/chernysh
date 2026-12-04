@@ -611,10 +611,47 @@ def _speech_choice(settings: Settings, speech: str, speech_backend: str) -> bool
 
 
 @app.command()
-def web(host: str = "127.0.0.1", port: int = 8765) -> None:
-    """Web GUI — фаза Ф3 (ТЗ §10)."""
-    del host, port
-    _phase_hint("web — фаза Ф3", translator())
+def web(
+    host: str = typer.Option(
+        "127.0.0.1", "--host", help="Адрес окна; по умолчанию только эта машина (ТЗ §10)."
+    ),
+    port: int = typer.Option(8765, "--port", help="Порт окна (ТЗ §10)."),
+    open_browser: bool = typer.Option(
+        False, "--open", help="Открыть браузер после старта (ТЗ §15)."
+    ),
+    provider: str = typer.Option("", "--provider", "-p", help="Имя профиля из конфига."),
+    tools: bool = typer.Option(
+        True, "--tools/--no-tools", help="Инструменты §7; по умолчанию включены."
+    ),
+    sandbox: str = typer.Option(
+        "", "--sandbox", help="Корень песочницы вместо agent.sandbox_root (ТЗ §5)."
+    ),
+    approve: str = typer.Option(
+        "", "--approve", help="Подтверждения: always|writes|never (ТЗ §5)."
+    ),
+) -> None:
+    """Основной интерфейс — окно в браузере (ТЗ §10, Ф3)."""
+    from .frontends.web import MissingWebExtra, WebApp, serve
+
+    settings, tr = _context(provider)
+    app = WebApp.create(
+        settings,
+        tools=tools,
+        sandbox=_sandbox_or_exit(sandbox),
+        approve=_approve_or_exit(approve),
+    )
+    url = f"http://{host}:{port}/"
+    _emit(tr.t("web.url", url=url))
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    try:
+        serve(app, host=host, port=port)
+    except MissingWebExtra:
+        # без extra `web` окно не поднимается, но chat и ask живы (§17.6)
+        _emit(f"{tr.t('cli.error_prefix')}{tr.t('web.missing')}")
+        raise typer.Exit(EXIT_FAIL) from None
 
 
 @app.command()

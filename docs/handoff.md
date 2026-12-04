@@ -40,7 +40,7 @@ uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 794 зелёных, ~30 с
+uv run pytest -q          # 816 зелёных, ~30 с
 uv run chernysh doctor
 ```
 
@@ -133,6 +133,29 @@ git -c credential.helper= -c "credential.helper=store --file=$env:TEMP\sc-git-cr
    находит NVDA по процессу, и `doctor` честно говорит: диктор есть, канал речи
    через NVDA недоступен (ADR-0018, ТЗ §19 п. 31). Озвучка на этой машине идёт
    от терминала, как и обещает §11 при `speech.source = "sr"`.
+4. **Что на самом деле значило «Нет связи с сервером»**: `scripts/check_tls.py`
+   на этой машине даёт `unable to get local issuer certificate` (api.giga.chat:443)
+   и `self-signed certificate in certificate chain` (ngw.devices.sberbank.ru:9443)
+   и для системного хранилища, и для certifi. Это отказ проверки сертификата, а не
+   сеть: теперь код `cert`, ноль повторов и фраза с действием (ADR-0019). Без
+   бандла GigaChat не заработает вообще — это условие Ф0, а не регрессия (§18).
+5. **Падение чата на Enter** (исправлено): каталог `state/` не создавался, и
+   `prompt_toolkit` бросал `FileNotFoundError` в потоке событий с предложением
+   «Press ENTER to continue…». `file_history()` создаёт каталог и терпит отказ
+   записи (§11, §17.3).
+
+Чем закрыть сертификат (по шагам, как требует ADR-0004 и `packaging/certs/README.md`):
+
+```powershell
+# 1. Скачать «Российский доверенный корневой» (Минцифры) в PEM и положить сюда:
+copy .\russian_trusted_root_ca.pem packaging\certs\
+# 2. Зафиксировать происхождение и отпечаток (это часть Ф6, не опция):
+sha256sum packaging/certs/russian_trusted_root_ca.pem
+openssl x509 -in packaging/certs/russian_trusted_root_ca.pem -noout -subject -dates
+# 3. Проверить, что цепочка прошла:
+uv run python scripts/check_tls.py
+uv run chernysh doctor          # строка CA-бандл должна позеленеть
+```
 
 ## Что осталось
 

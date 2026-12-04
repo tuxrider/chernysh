@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,7 +18,15 @@ from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 Role = Literal["system", "user", "assistant", "tool"]
-ErrorCode = Literal["auth", "rate_limit", "network", "validation", "server", "internal"]
+ErrorCode = Literal[
+    "auth",
+    "rate_limit",
+    "network",
+    "cert",
+    "validation",
+    "server",
+    "internal",
+]
 FinishReason = Literal["stop", "length", "tool_calls", "content_filter", "cancelled", "error"]
 CapabilityName = Literal[
     "stream",
@@ -346,14 +355,61 @@ def error_from_status(
     )
 
 
-def network_error(reason: str, *, policy: RetryPolicy | None = None) -> ProviderError:
-    """Сетевая ошибка/таймаут — код ``network`` с двумя попытками (§4.5)."""
+def network_error(exc: BaseException | str, *, policy: RetryPolicy | None = None) -> ProviderError:
+    """Сетевая ошибка/таймаут — код ``network`` с двумя попытками (§4.5).
+
+    Проверку сертификата отдаёт отдельно: «нет связи» и «цепочка не пройденa»
+    лечатся разными действиями, а повтор только тратит время пользователя
+    (ADR-0019).
+    """
+    reason = type(exc).__name__ if not isinstance(exc, str) else exc
+    if not isinstance(exc, str) and cert_problem(exc):
+        return cert_error(reason)
     attempts = policy.network if policy else 2
     return ProviderError(
         "network",
         i18n_key="error.network.spoken",
         detail=reason,
         retry_attempts=attempts,
+    )
+
+
+#: признаки проверки сертификата в тексте исключения (иногда их нет в типе)
+CERT_MARKS = (
+    "CERTIFICATE_VERIFY_FAILED",
+    "certificate verify failed",
+    "self-signed",
+    "unable to get local issuer",
+    "hostname mismatch",
+)
+
+
+def cert_problem(exc: BaseException | None) -> bool:
+    """Упало ли соединение на проверке сертификата, а не на связи (§4.5, ADR-0019).
+
+     httpx оборачивает `ssl.SSLCertVerificationError` в свой `ConnectError`, поэтому
+    смотрим всю цепочку `__cause__`/`__context__`, а не только тип верхнего уровня.
+    """
+    seen: set[int] = set()
+    node: BaseException | None = exc
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        if isinstance(node, ssl.SSLCertVerificationError):
+            return True
+        text = str(node)
+        if any(mark in text for mark in CERT_MARKS):
+            return True
+        node = node.__cause__ or node.__context__
+    return False
+
+
+def cert_error(reason: str) -> ProviderError:
+    """Сертификат не пройден: повторов нет, фраза называет причину и следующее действие."""
+    return ProviderError(
+        "cert",
+        i18n_key="error.cert.spoken",
+        detail=reason,
+        retry_attempts=0,
     )
 
 

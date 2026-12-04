@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import socket
 import ssl
 import sys
@@ -32,6 +33,10 @@ def check(host: str, port: int, context: ssl.SSLContext) -> str:
 
 
 def main() -> int:
+    # русские системные тексты ошибок идут в вывод: в OEM-странице это кракозябры (§11)
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.reconfigure(encoding="utf-8")
     default = ssl.create_default_context()
     try:
         import certifi

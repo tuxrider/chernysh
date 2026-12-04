@@ -389,7 +389,7 @@ class OpenAICompatProvider:
                 attempts += 1
                 await self._sleep(self._backoff(attempts, error))
             except httpx.HTTPError as exc:
-                error = network_error(type(exc).__name__, policy=self._retry)
+                error = network_error(exc, policy=self._retry)
                 if emitted or attempts >= error.retry_attempts:
                     raise error from exc
                 attempts += 1
@@ -537,7 +537,7 @@ class OpenAICompatProvider:
         try:
             response = await client.get(path, headers=self._headers())
         except httpx.HTTPError as exc:
-            raise network_error(type(exc).__name__, policy=self._retry) from exc
+            raise network_error(exc, policy=self._retry) from exc
         return self._checked(response)
 
     async def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -545,7 +545,7 @@ class OpenAICompatProvider:
         try:
             response = await client.post(path, json=payload, headers=self._headers())
         except httpx.HTTPError as exc:
-            raise network_error(type(exc).__name__, policy=self._retry) from exc
+            raise network_error(exc, policy=self._retry) from exc
         return self._checked(response)
 
     def _checked(self, response: httpx.Response) -> dict[str, Any]:
@@ -610,7 +610,7 @@ async def _error_body(response: httpx.Response) -> dict[str, Any]:
     try:
         raw = await response.aread()
     except httpx.HTTPError as exc:  # сеть умерла при чтении тела ошибки
-        raise network_error(type(exc).__name__, policy=RetryPolicy()) from exc
+        raise network_error(exc, policy=RetryPolicy()) from exc
     parsed = _load_json(raw.decode("utf-8", errors="replace"))
     return parsed if isinstance(parsed, dict) else {}
 

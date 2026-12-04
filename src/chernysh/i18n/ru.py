@@ -19,6 +19,10 @@ MESSAGES: dict[str, str] = {
     "error.rate_limit.spoken": "Превышен лимит запросов. Повторю через {n} секунд.",
     "error.server.spoken": "Сервис недоступен. Повторяю, попытка {n} из {total}.",
     "error.network.spoken": "Нет связи с сервером. Проверьте подключение.",
+    "error.cert.spoken": (
+        "Сертификат сервера не пройден: нужен корневой сертификат Минцифры. "
+        "Укажите путь к бандлу: GIGACHAT_CA_BUNDLE_PATH или ca_bundle в профиле."
+    ),
     "error.blocked.spoken": "Ответ заблокирован фильтром провайдера.",
     "error.internal.spoken": "Внутренняя ошибка приложения. Повторите позже.",
     "error.timeout.spoken": "Сервер не отвечает. Пробую снова.",

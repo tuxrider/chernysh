@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import ssl
+
+import httpx
 import pytest
 
 from chernysh.core.events import error_payload, spoken_for
 from chernysh.core.provider import (
     as_list,
+    cert_problem,
     error_from_status,
     estimate_tokens,
     extract_error_message,
     mask_secrets,
+    network_error,
     normalize_finish,
     parse_retry_after,
 )
@@ -199,3 +204,66 @@ def test_as_list_survives_broken_payloads() -> None:
     assert as_list({"data": None}, "data") == []
     assert as_list({}, "data") == []
     assert as_list({"data": "строкой"}, "data") == []
+
+
+def _wrapped(reason: str, cause: BaseException | None = None) -> httpx.ConnectError:
+    """Так выглядит настоящая TLS-ошибка: `httpx.ConnectError`, внутри — ssl."""
+    err = httpx.ConnectError(reason)
+    if cause is not None:
+        err.__cause__ = cause
+    return err
+
+
+def test_cert_failure_is_not_reported_as_a_network_outage(tr: Translator) -> None:
+    """§4.5, ADR-0019: «цепочка не пройденa» и «сети нет» лечатся по-разному."""
+    # Arrange: за httpx-обёрткой лежит настоящая причина
+    cause = ssl.SSLCertVerificationError(
+        "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+        "self-signed certificate in certificate chain (_ssl.c:1010)"
+    )
+
+    # Act
+    err = network_error(_wrapped("ConnectError", cause))
+
+    # Assert: отдельный код, повторов нет, фраза называет действие
+    assert err.code == "cert"
+    assert err.i18n_key == "error.cert.spoken"
+    assert err.retry_attempts == 0
+    assert "Минцифры" in spoken_for(err, tr)
+    assert "GIGACHAT_CA_BUNDLE_PATH" in spoken_for(err, tr)
+
+
+def test_real_connect_error_stays_network(tr: Translator) -> None:
+    # Act
+    err = network_error(_wrapped("ConnectError"))
+
+    # Assert: обычный обрыв — тот же код и те же два повтора (§4.5)
+    assert err.code == "network"
+    assert err.retry_attempts == 2
+    assert spoken_for(err, tr) == "Нет связи с сервером. Проверьте подключение."
+
+
+@pytest.mark.parametrize(
+    ("reason", "cert"),
+    [
+        ("[SSL: CERTIFICATE_VERIFY_FAILED] bad", True),
+        ("self-signed certificate in chain", True),
+        ("unable to get local issuer certificate", True),
+        ("peer closed connection without response", False),
+    ],
+    ids=["verify", "self-signed", "issuer", "closed"],
+)
+def test_cert_problem_follows_the_text(reason: str, cert: bool) -> None:
+    # Act / Assert: тип верхнего уровня врёт, поэтому читаем текст и цепочку
+    assert cert_problem(_wrapped(reason)) is cert
+
+
+def test_cert_problem_stops_on_a_cause_loop() -> None:
+    # Arrange: цикл не должен зациклить обход
+    outer = httpx.ConnectError("внешняя")
+    inner = ValueError("внутренняя")
+    outer.__cause__ = inner
+    inner.__cause__ = outer
+
+    # Act / Assert
+    assert cert_problem(outer) is False

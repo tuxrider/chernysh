@@ -15,6 +15,10 @@ MESSAGES: dict[str, str] = {
     "error.rate_limit.spoken": "Rate limit exceeded. Retrying in {n} seconds.",
     "error.server.spoken": "Service unavailable. Retrying, attempt {n} of {total}.",
     "error.network.spoken": "No connection to the server. Check your network.",
+    "error.cert.spoken": (
+        "The server certificate was not verified: the trusted root certificate "
+        "is missing. Point to the bundle with GIGACHAT_CA_BUNDLE_PATH or ca_bundle in the profile."
+    ),
     "error.blocked.spoken": "Response blocked by the provider filter.",
     "error.internal.spoken": "Internal application error. Try again later.",
     "cap.degraded.tools": "The model has no tool support. Working in dialog mode.",

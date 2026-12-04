@@ -423,7 +423,6 @@ class OpenAICompatProvider:
             content_type = response.headers.get("content-type", "")
             if "application/json" in content_type and "event-stream" not in content_type:
                 # сервер проигнорировал stream: целый JSON — не ошибка (§4.3)
-                # сервер проигнорировал stream: целый JSON — не ошибка (§4.3)
                 raw = await response.aread()
                 parsed = _load_json(raw.decode("utf-8", errors="replace"))
                 async for event in self._events_from_json(parsed):

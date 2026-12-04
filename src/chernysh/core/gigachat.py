@@ -140,9 +140,19 @@ class StreamParser:
         return self._feed_v1(payload)
 
     def finalize(self) -> list[ProviderEvent]:
-        """Отдать собранный вызов функции, если поток кончился без finish_reason."""
+        """Закрыть поток: собранный вызов функции и, если finish не пришёл, конец (§3).
+
+        Обрыв SSE без `finish_reason` был бы молчанием: печатающий цикл ждёт `done`
+        вечно, а терминал остаётся без ввода (§11, §18).
+        """
+        events: list[ProviderEvent] = []
         call = self.pending_call()
-        return [ToolCallEvent(call=call)] if call else []
+        if call:
+            events.append(ToolCallEvent(call=call))
+        if not self.finished:
+            self.finished = True
+            events.append(Finish(reason="stop", raw="closed"))
+        return events
 
     def pending_call(self) -> ToolCall | None:
         if not self.tool_name:
@@ -618,6 +628,13 @@ class GigaChatProvider:
                 yield event
             if message.is_done:
                 return
+        if not parser.finished:
+            # сервер закрыл поток без finish_reason: обрыв без конца стрима — худший
+            # из вариантов, печатающий цикл остаётся ждать (§18, §3: `done` обязателен)
+            if not parser.saw_usage:
+                yield estimate_usage(parser.text_chars)
+            for event in parser.finalize():
+                yield event
 
     async def _chat_non_stream(self, req: ChatRequest) -> AsyncIterator[ProviderEvent]:
         """Фолбэк для сервера без стрима (§4.4) и явный режим ``stream=False``."""

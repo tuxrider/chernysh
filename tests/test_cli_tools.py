@@ -397,3 +397,61 @@ def test_tool_result_is_speech_only_not_printed(tmp_path: Any) -> None:
     # Assert: в выводе нет строки результата, но есть реплика модели
     assert "sandbox" not in out.getvalue()
     assert "Готово" in out.getvalue()
+
+
+def test_sandbox_refusal_is_answered_by_the_model(tmp_path: Any) -> None:
+    """Отказ песочницы — это результат, а не конец хода: модель обязана ответить (§7).
+
+    Раньше «все результаты validation» считались бессмысленным кругом: цикл выходил
+    без `done`, печатающий поток ждал его вечно, и терминал замирал — ни ввода, ни
+    `Esc` (§11 считает это нарушением инварианта, а не мелким багом).
+    """
+    # Arrange
+    chat, provider, out, _ = tool_chat(
+        tmp_path,
+        [
+            tool_round("read_file", path="../secret.txt"),
+            answer_round("Файл вне песочницы, читать не стал."),
+        ],
+        lines=["прочитай ../secret.txt"],
+    )
+
+    # Act
+    run(chat.handle("прочитай ../secret.txt"))
+
+    # Assert: второй круг отправлен, ответ напечатан, управление вернулось
+    assert len(provider.requests) == 2
+    assert tool_names_of(provider.requests[1]) == ["read_file"]
+    assert "Файл вне песочницы" in out.getvalue()
+
+
+def test_unknown_tool_does_not_loop_and_closes_the_stream(tmp_path: Any) -> None:
+    """Инструмента нет — второй круг ничего не изменит, но `done` обязателен (§3)."""
+    # Arrange
+    chat, provider, _, _ = tool_chat(
+        tmp_path, [tool_round("teleport", where="домой")], lines=["позови teleport"]
+    )
+
+    # Act
+    run(chat.handle("позови неизвестный инструмент"))
+
+    # Assert: ровно один запрос (второй круг ничего бы не изменил) и закрытый стрим
+    assert len(provider.requests) == 1
+    reasons = [
+        str(event.payload.get("finish_reason", ""))
+        for event in chat.agent.bus.history()
+        if event.type == "done"
+    ]
+    assert reasons == ["tool_calls", "error"]
+
+
+def test_turn_survives_a_stream_without_finish(tmp_path: Any) -> None:
+    """Если `done` всё-таки не пришёл, печать закрывается сама (§11, `_drain`)."""
+    # Arrange: лента без Finish — стрим обрывается на середине
+    chat, _, out, _ = tool_chat(tmp_path, [[Delta(text="Недописанная реплика.")]], lines=["привет"])
+
+    # Act
+    run(chat.handle("привет"))
+
+    # Assert
+    assert "Недописанная реплика." in out.getvalue()

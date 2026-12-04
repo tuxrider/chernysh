@@ -234,6 +234,9 @@ def make_reader(history: Path) -> Reader:
     return read
 
 
+#: сколько секунд ждём договорённости стрима, завершив ход (§11)
+PRINT_DRAIN_S = 1.0
+
 #: экранированные последовательности ANSI (цвет, курсор) — см. :func:`plain`
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[0-9A-Za-z]")
 
@@ -684,7 +687,7 @@ class Chat:
                     self._print(self.tr.t("cli.no_response"))
                 if turn.finish_reason == "cancelled":
                     outcome = "cancelled"
-            await printer
+            await self._drain(printer, dialog)
         finally:
             observer.stop()
             self._running = None
@@ -696,6 +699,24 @@ class Chat:
             if ears is not None:
                 self.agent.bus.unsubscribe(ears)
         return outcome
+
+    async def _drain(self, printer: asyncio.Task[None], session_id: str) -> None:
+        """Закрыть печать хода и не ждать стрим вечно (§3, §11).
+
+        Ход уже закончился, а `done` мог и не прийти: сервер оборвал стрим, круг
+        инструментов сошёл на нет. Тогда чат досылает его сам — иначе недосказанное
+        предложение остаётся в чанкере, а печатающий поток ждёт бесконечно, и
+        терминал замирает без ввода и без `Esc` (§11 считает это нарушением
+        инварианта, а не мелким багом). Остаток строки допечатывается вручную.
+        """
+        if not printer.done():
+            await self.agent.bus.emit("done", session_id, finish_reason="stop")
+        with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
+            await asyncio.wait_for(printer, PRINT_DRAIN_S)
+        if not printer.done():
+            printer.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await printer
 
     async def _print_stream(self, queue: asyncio.Queue[object]) -> None:
         """Печать порциями по предложениям (§11), пока стрим не кончится."""

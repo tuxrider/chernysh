@@ -34,6 +34,7 @@ from .provider import (
     Capabilities,
     ChatRequest,
     Delta,
+    Finish,
     LLMProvider,
     Message,
     ProviderError,
@@ -137,6 +138,8 @@ class Agent:
         self._usage: Usage | None = None
         #: счётчик токенов отказался в этом диалоге — уходим на оценку (§6.1.1)
         self._count_dead = False
+        #: приходил ли `finish_reason` в последнем стриме (§3: `done` обязан быть)
+        self._saw_finish = False
         #: профили+модели, о деградации которых уже сказали (ADR-0013: один раз)
         self._noticed: set[str] = set()
 
@@ -296,6 +299,7 @@ class Agent:
                 rows = await self._trim(rows, client, budget=self.context_tokens)
                 self._tools = []
                 self._usage = None
+                self._saw_finish = False
                 req = ChatRequest(
                     model=model,
                     messages=rows,
@@ -309,6 +313,11 @@ class Agent:
                 await projector.consume(self._watch(client.chat(req), projector))
                 turn.prompt_tokens = self._usage.prompt if self._usage else 0
                 turn.completion_tokens = self._usage.completion if self._usage else 0
+                if not self._saw_finish and not self._tools:
+                    # стрим оборвался без finish_reason: ход всё равно надо закрыть,
+                    # иначе печать и терминал остаются ждать вечно (§3, §11)
+                    await projector.done("stop")
+                    break
                 if not self._tools:
                     break
                 if self.runtime is None or not specs:
@@ -324,6 +333,9 @@ class Agent:
                     turn.finish_reason = "error"
                     break
                 if not await self._tool_round(session_id, turn.steps):
+                    # `done` обязателен и здесь: без него печать ждёт стрим вечно (§3, §11)
+                    await projector.done("error")
+                    turn.finish_reason = "error"
                     break
         except asyncio.CancelledError:
             turn = await in_thread(self._save, session_id, projector, turn, cancelled=True)
@@ -374,6 +386,8 @@ class Agent:
                 await projector.status("generating")
             elif isinstance(event, ToolCallEvent):
                 self._tools.append(event)
+            elif isinstance(event, Finish):
+                self._saw_finish = True
             elif isinstance(event, Usage):
                 self._usage = event
             yield event
@@ -424,11 +438,15 @@ class Agent:
             step: номер цикла — он же ``tool_call.step`` (§3).
 
         Returns:
-            ``False``, если цикл бессмысленно продолжать: модель позвала
-            неизвестный инструмент и second round ничего не изменит.
+            ``False`` только если продолжать бессмысленно: модель позвала
+            инструмент, которого нет, и второй круг даст тот же ответ.
+            Отказ песочницы или неподтверждённое действие — ``True``: по §7 это
+            результат, который надо вернуть модели, чтобы она объяснила его
+            человеку (без `done` на выходе печатающий цикл виснет, §11).
         """
         runtime = cast("ToolRuntime", self.runtime)
         calls = [event.call for event in self._tools]
+        unknown = sum(1 for call in calls if runtime.get(call.name) is None)
         # ассистентская реплика с вызовами: без неё `role=tool` в следующем
         # запросе висит в воздухе и провайдеры его отвергают (§4.1)
         await in_thread(
@@ -459,7 +477,7 @@ class Agent:
                     "elapsed_ms": outcome.result.elapsed_ms,
                 },
             )
-        return any(outcome.result.code != "validation" for outcome in outcomes)
+        return bool(outcomes) and unknown < len(calls)
 
     def _save(
         self,

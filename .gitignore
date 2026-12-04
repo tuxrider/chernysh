@@ -27,3 +27,7 @@ speech.log
 .idea/
 .vscode/
 *.swp
+
+# Экспорты сессии (просмотр истории) — не часть поставки (ТЗ §17.9)
+pi-session-*.html
+pi-session-*.jsonl

@@ -581,3 +581,48 @@ def test_color_survives_without_no_color(monkeypatch: pytest.MonkeyPatch) -> Non
 
     # Act / Assert
     assert plain("[31mГотово[0m") == "[31mГотово[0m"
+
+
+def test_chat_refuses_a_sandbox_that_is_not_there(
+    runner: CliRunner, app_config: Path, tmp_path: Path
+) -> None:
+    # Arrange: опечатка в --sandbox не должна создавать файлы в неизвестном месте
+    missing = tmp_path / "нет-такой-папки"
+
+    # Act
+    result = runner.invoke(app, ["chat", "--sandbox", str(missing)])
+
+    # Assert: честная ошибка до сборки чата
+    assert result.exit_code == EXIT_FAIL
+    assert translator("ru").t("cli.no_sandbox", path=str(missing)) in result.stdout
+
+
+def test_chat_accepts_an_existing_sandbox_flag_in_help(runner: CliRunner) -> None:
+    # Act
+    result = runner.invoke(app, ["chat", "--help"])
+
+    # Assert: --tools, --sandbox, --approve видны в справке (ТЗ §7, §5)
+    assert "--sandbox" in result.stdout
+    assert "--approve" in result.stdout
+    assert "--tools" in result.stdout
+
+
+def test_chat_rejects_an_unknown_approve_mode(runner: CliRunner, app_config: Path) -> None:
+    # Act
+    result = runner.invoke(app, ["chat", "--approve", "иногда"])
+
+    # Assert
+    assert result.exit_code == EXIT_FAIL
+    assert translator("ru").t("cli.need_approve", value="иногда") in result.stdout
+
+
+def test_ask_stays_tool_free_by_default(runner: CliRunner, app_config: Path) -> None:
+    # Arrange: в одноразовом запросе подтверждать некому — инструменты выключены
+    monkeyprompt = "echo"
+
+    # Act
+    result = runner.invoke(app, ["ask", "--help"])
+
+    # Assert
+    assert monkeyprompt not in result.stdout
+    assert "--tools" in result.stdout

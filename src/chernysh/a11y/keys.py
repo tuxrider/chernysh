@@ -69,6 +69,12 @@ class Action(StrEnum):
     QUIT = "quit"
     #: без клавиши: `/key` — показать имя клавиши (помогает выучить карту)
     SHOW_KEY = "show-key"
+    #: без клавиши: `/tools` — какие инструменты включены (§7, Ф2)
+    TOOLS = "tools"
+    #: без клавиши: `/allow` — одобрить инструмент на весь диалог (§7)
+    ALLOW = "allow"
+    #: без клавиши: `/deny` — отобрать разрешение (§7)
+    DENY = "deny"
 
 
 class Key(StrEnum):
@@ -180,6 +186,11 @@ KEYMAP: tuple[Binding, ...] = (
     Binding(Action.STATUS, "speech.hint.status", (Bind(Key.CTRL_SHIFT_S),), "/status"),
     Binding(Action.QUIT, "speech.hint.quit", ()),
     Binding(Action.SHOW_KEY, "speech.hint.show_key", ()),
+    # Ф2 (§7): подтверждения читаются как обычная строка ввода, поэтому у этих
+    # действий нет клавиш — только команды. §9 их не задаёт: карта растёт от §7.
+    Binding(Action.TOOLS, "speech.hint.tools", ()),
+    Binding(Action.ALLOW, "speech.hint.allow", ()),
+    Binding(Action.DENY, "speech.hint.deny", ()),
 )
 
 CMDS: tuple[Command, ...] = (
@@ -197,6 +208,9 @@ CMDS: tuple[Command, ...] = (
     Command("explain", "speech.cmd.explain", Action.EXPLAIN),
     Command("status", "speech.cmd.status", Action.STATUS),
     Command("key", "speech.cmd.key", Action.SHOW_KEY),
+    Command("tools", "speech.cmd.tools", Action.TOOLS),
+    Command("allow", "speech.cmd.allow", Action.ALLOW, "name"),
+    Command("deny", "speech.cmd.deny", Action.DENY, "name"),
     Command("quit", "speech.cmd.quit", Action.QUIT),
 )
 

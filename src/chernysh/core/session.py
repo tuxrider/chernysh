@@ -43,7 +43,7 @@ from uuid import uuid4
 from chernysh import config
 from chernysh.core import export
 from chernysh.core.export import ExportFormat
-from chernysh.core.provider import Message, Role
+from chernysh.core.provider import Message, Role, ToolCall
 
 #: номер схемы; ``PRAGMA user_version`` доводится до него при открытии
 SCHEMA_VERSION = 1
@@ -62,6 +62,10 @@ TOKEN_MARGIN = 1.2
 
 #: формат выгрузки и сборщик файла живут в :mod:`chernysh.core.export` (§2)
 
+#: ход модели с вызовами инструментов (§6.1) — контент пустой, всё в meta
+KIND_TOOL_CALLS = "tool_calls"
+#: результат инструмента ролью ``tool`` (§6.3: вызовы и результаты в истории)
+KIND_TOOL_RESULT = "tool_result"
 #: вид сообщения: обычный текст или прерванный черновик (§6.1)
 KIND_TEXT = "text"
 KIND_CANCELLED = "cancelled"
@@ -496,7 +500,7 @@ class Sessions:
                 обнулиться.
         """
         rows = self._conn.execute(
-            "SELECT role, content FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
+            "SELECT role, content, meta FROM messages WHERE session_id=? ORDER BY id DESC LIMIT ?",
             (session_id, max(int(window), 0)),
         ).fetchall()
         picked: list[Message] = []
@@ -507,7 +511,23 @@ class Sessions:
             if max_tokens and len(picked) > 1 and spent + cost > max_tokens:
                 break
             spent += cost
-            picked.append(Message(role=cast("Role", str(row["role"])), content=text))
+            # `meta` нужна инструментам: OpenAI-совместимые требуют `tool_call_id`
+            # у роли `tool`, GigaChat v2 — имя функции (§4.1, §7)
+            meta = _payload(row["meta"])
+            raw = meta.get("tool_calls")
+            picked.append(
+                Message(
+                    role=cast("Role", str(row["role"])),
+                    content=text,
+                    tool_call_id=str(meta.get("tool_call_id") or "") or None,
+                    name=str(meta.get("name") or "") or None,
+                    # вызовы ассистента живут в meta: без них `role=tool` в
+                    # следующем запросе висит в воздухе (§4.1, §6.1)
+                    tool_calls=[ToolCall.model_validate(item) for item in raw]
+                    if isinstance(raw, list)
+                    else [],
+                )
+            )
         picked.reverse()
         if system_prompt:
             picked.insert(0, Message(role="system", content=system_prompt))
@@ -778,6 +798,8 @@ __all__ = [
     "CONTEXT_MESSAGES",
     "KIND_CANCELLED",
     "KIND_TEXT",
+    "KIND_TOOL_CALLS",
+    "KIND_TOOL_RESULT",
     "MAX_KEPT_MESSAGES",
     "SCHEMA_VERSION",
     "Entry",

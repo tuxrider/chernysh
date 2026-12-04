@@ -14,8 +14,9 @@
    оценка ``len//4`` в :meth:`Sessions.context` (§4, строка про ``token_count``);
 4. ответ пишется в базу по окончании стрима, при отмене — частичным, с видом
    ``cancelled`` (§6.1 «остановлено»);
-5. ``max_steps`` — потолок циклов с инструментами; сам вызов инструментов Ф2
-   (§7), здесь он честно обозначен как недоступный.
+5. ``max_steps`` — потолок циклов с инструментами; сами инструменты исполняет
+   :class:`~chernysh.core.tools.runtime.ToolRuntime` (§7), а здесь — порядок:
+   вызов модели → исходы в историю → следующий запрос (§6.1).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..i18n import Translator, translator
 from .events import EventBus, SentenceSplitter, StreamProjector
@@ -36,16 +37,28 @@ from .provider import (
     ProviderError,
     ProviderEvent,
     ToolCallEvent,
+    ToolSpec,
     Usage,
 )
 from .registry import ProviderRegistry
-from .session import CONTEXT_MESSAGES, KIND_CANCELLED, Sessions, in_thread
+from .session import (
+    CONTEXT_MESSAGES,
+    KIND_CANCELLED,
+    KIND_TOOL_CALLS,
+    KIND_TOOL_RESULT,
+    Sessions,
+    in_thread,
+)
+from .tools import ToolRuntime
+
+if TYPE_CHECKING:  # pragma: no cover - только для mypy
+    from .tools.runtime import Outcome
 
 #: потолок токенов в запросе; ТЗ (§6.1) задаёт число сообщений, а не токены,
 #: поэтому это настройка харнеса, а не требование
 CONTEXT_TOKENS = 8000
 
-#: ``max_tokens`` дляexplain-запроса (ТЗ §6.2)
+#: ``max_tokens`` для explain-запроса (ТЗ §6.2)
 EXPLAIN_MAX_TOKENS = 250
 
 #: эти события не пишем в таблицу ``events`` (§6.3): дельты видны в ``sentence``
@@ -103,9 +116,12 @@ class Agent:
         context_tokens: int = CONTEXT_TOKENS,
         window: int = CONTEXT_MESSAGES,
         stream: bool = True,
+        runtime: ToolRuntime | None = None,
     ) -> None:
         self.sessions = sessions
         self.registry = registry
+        #: инструменты (§7); ``None`` — модель просит, а исполнять нечем
+        self.runtime = runtime
         self.tr = tr or translator(None)
         self.splitter = splitter
         self.bus = bus or EventBus()
@@ -196,6 +212,13 @@ class Agent:
         profile = self.registry.profile()
         model = profile.model
         client = self.registry.get()
+        # инструменты отправляем только если модель их умеет (§4.4): иначе она
+        # их выдумывает, а исполнение чужих вызовов — это не деградация, а риск
+        specs: list[ToolSpec] = (
+            [tool.spec for tool in self.runtime.tools] if self.runtime is not None else []
+        )
+        if specs and not (await client.capabilities()).tools:
+            specs = []
         system = await in_thread(self.system_prompt, session_id)
         await in_thread(self.sessions.set_system_prompt, session_id, system)
         await in_thread(self.sessions.set_model, session_id, model)
@@ -220,20 +243,27 @@ class Agent:
                     top_p=profile.top_p,
                     max_tokens=max_tokens or profile.max_tokens,
                     update_interval_ms=0,
+                    tools=specs,
                 )
                 await projector.consume(self._watch(client.chat(req), projector))
                 turn.prompt_tokens = self._usage.prompt if self._usage else 0
                 turn.completion_tokens = self._usage.completion if self._usage else 0
                 if not self._tools:
                     break
-                # инструменты — Ф2 (§7); делать вид, что выполнили, запрещено (§6.2)
-                await projector.error(
-                    ProviderError("internal", i18n_key="agent.tools_unsupported"),
-                    attempt=turn.steps,
-                    total=self.max_steps,
-                )
-                turn.finish_reason = "error"
-                break
+                if self.runtime is None or not specs:
+                    # делать вид, что выполнили, запрещено (§6.2): честный отказ
+                    await projector.error(
+                        ProviderError("internal", i18n_key="agent.tools_unsupported"),
+                        attempt=turn.steps,
+                        total=self.max_steps,
+                    )
+                    # `done` обязателен: без него печатающий цикл ждёт завершения
+                    # стрима вечно (§3, §11)
+                    await projector.done("error")
+                    turn.finish_reason = "error"
+                    break
+                if not await self._tool_round(session_id, turn.steps):
+                    break
         except asyncio.CancelledError:
             turn = await in_thread(self._save, session_id, projector, turn, cancelled=True)
             with contextlib.suppress(asyncio.CancelledError):
@@ -303,6 +333,51 @@ class Agent:
             if recount is None or recount <= budget:
                 break
         return kept
+
+    async def _tool_round(self, session_id: str, step: int) -> bool:
+        """Исполнить вызовы модели и положить исходы в историю (§6.1).
+
+        Args:
+            session_id: диалог.
+            step: номер цикла — он же ``tool_call.step`` (§3).
+
+        Returns:
+            ``False``, если цикл бессмысленно продолжать: модель позвала
+            неизвестный инструмент и second round ничего не изменит.
+        """
+        runtime = cast("ToolRuntime", self.runtime)
+        calls = [event.call for event in self._tools]
+        # ассистентская реплика с вызовами: без неё `role=tool` в следующем
+        # запросе висит в воздухе и провайдеры его отвергают (§4.1)
+        await in_thread(
+            self.sessions.append,
+            session_id,
+            "assistant",
+            "",
+            kind=KIND_TOOL_CALLS,
+            meta={"tool_calls": [call.model_dump(mode="json") for call in calls]},
+        )
+        outcomes: list[Outcome] = await runtime.execute(calls, step=step)
+        for outcome in outcomes:
+            message = outcome.message
+            if message is None:
+                continue
+            await in_thread(
+                self.sessions.append,
+                session_id,
+                message.role,
+                message.content,
+                kind=KIND_TOOL_RESULT,
+                meta={
+                    "tool_call_id": message.tool_call_id or outcome.call.id,
+                    "name": message.name or outcome.call.name,
+                    "ok": outcome.result.ok,
+                    "code": outcome.result.code,
+                    "decision": outcome.decision,
+                    "elapsed_ms": outcome.result.elapsed_ms,
+                },
+            )
+        return any(outcome.result.code != "validation" for outcome in outcomes)
 
     def _save(
         self,

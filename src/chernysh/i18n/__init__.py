@@ -96,17 +96,29 @@ class Translator:
             return ""
         return self.t(key, **kwargs)
 
-    def num(self, value: int, *, capitalize: bool = False, gender: str = "m") -> str:
+    def num(
+        self,
+        value: int,
+        *,
+        capitalize: bool = False,
+        gender: str = "m",
+        spell: bool = True,
+    ) -> str:
         """Число словами там, где локаль этого требует (ТЗ §8.2).
 
         Args:
             value: число.
             capitalize: большая буква первой формы.
             gender: согласование с родом единицы измерения.
+            spell: False — цифрами. Нужно потому, что §7 и golden-строка §8.2
+                про подтверждение показывают «добавлено 3 строки», а примечание к
+                §8.2 — словами до 20; расхождение зафиксировано в ADR-0015.
         """
+        if not spell:
+            return str(value)
         return _module(self.locale).num_words(value, capitalize=capitalize, gender=gender)
 
-    def count(self, key: str, value: int, *, capitalize: bool = False) -> str:
+    def count(self, key: str, value: int, *, capitalize: bool = False, spell: bool = True) -> str:
         """«четыре строки» / «два шага» — число с формой падежа и родом.
 
         Args:
@@ -115,13 +127,15 @@ class Translator:
             value: число.
             capitalize: большая буква первой формы — для начала предложения
                 («Пять предложений.»).
+            spell: False — цифрами с той же формой падежа («3 строки»), как это
+                напечатано в §7 и в golden-строке подтверждения.
 
         Returns:
             Готовую фразу; неизвестный ключ отдаёт только число.
         """
         raw = self.catalog().get(key) or CATALOGS[DEFAULT_LOCALE].get(key)
         module = _module(self.locale)
-        number = self.num(value, capitalize=capitalize, gender=module.unit_gender(key))
+        number = self.num(value, capitalize=capitalize, gender=module.unit_gender(key), spell=spell)
         if raw is None:
             return number
         forms = raw.split(PLURAL_SEP)

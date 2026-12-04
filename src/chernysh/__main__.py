@@ -134,6 +134,15 @@ def ask(
     speech_backend: str = typer.Option(
         "", "--speech-backend", help="Канал речи: nvda|sapi|speechd|player|log (ТЗ §8, §5)."
     ),
+    tools: bool = typer.Option(
+        False, "--tools/--no-tools", help="Инструменты §7; в одноразовом запросе выключены."
+    ),
+    sandbox: str = typer.Option(
+        "", "--sandbox", help="Корень песочницы вместо agent.sandbox_root."
+    ),
+    approve: str = typer.Option(
+        "", "--approve", help="Подтверждения: always|writes|never (ТЗ §5)."
+    ),
 ) -> None:
     """Один запрос к активному профилю: ответ в stdout и в истории (ТЗ §6.3, §11)."""
     from .frontends.cli import Chat
@@ -144,7 +153,15 @@ def ask(
         raise typer.Exit(EXIT_FAIL)
     settings, _ = _context(provider)
     wanted = _speech_choice(settings, speech, speech_backend)
-    chat = Chat.create(settings, model=model, speech=wanted, stream=not no_stream)
+    chat = Chat.create(
+        settings,
+        model=model,
+        speech=wanted,
+        stream=not no_stream,
+        tools=tools,
+        sandbox=_sandbox_or_exit(sandbox),
+        approve=_approve_or_exit(approve),
+    )
     raise typer.Exit(chat.one_shot(prompt))
 
 
@@ -524,13 +541,53 @@ def chat(
     speech_backend: str = typer.Option(
         "", "--speech-backend", help="Канал речи: nvda|sapi|speechd|player|log (ТЗ §8, §5)."
     ),
+    tools: bool = typer.Option(
+        True, "--tools/--no-tools", help="Инструменты §7; по умолчанию включены."
+    ),
+    sandbox: str = typer.Option(
+        "", "--sandbox", help="Корень песочницы вместо agent.sandbox_root."
+    ),
+    approve: str = typer.Option(
+        "", "--approve", help="Подтверждения: always|writes|never (ТЗ §5)."
+    ),
 ) -> None:
     """Интерактивный line-mode диалог (ТЗ §11): печать по предложениям."""
     from .frontends.cli import Chat
 
     settings, _ = _context(provider)
     wanted = _speech_choice(settings, speech, speech_backend)
-    raise typer.Exit(Chat.create(settings, speech=wanted).run())
+    chat_session = Chat.create(
+        settings,
+        speech=wanted,
+        tools=tools,
+        sandbox=_sandbox_or_exit(sandbox),
+        approve=_approve_or_exit(approve),
+    )
+    raise typer.Exit(chat_session.run())
+
+
+#: допустимые значения `agent.approve` (ТЗ §5)
+_APPROVE_MODES = frozenset({"always", "writes", "never"})
+
+
+def _sandbox_or_exit(raw: str) -> str:
+    """Проверить ``--sandbox`` до сборки чата: опечатка не должна творить файлы."""
+    if not raw:
+        return ""
+    path = Path(raw).expanduser()
+    if not path.is_dir():
+        _emit(translator().t("cli.no_sandbox", path=raw))
+        raise typer.Exit(EXIT_FAIL)
+    return str(path)
+
+
+def _approve_or_exit(raw: str) -> str:
+    """Проверить ``--approve``: неверное значение — сразу ошибка, не молчаливый режим."""
+    value = raw.strip().lower()
+    if value and value not in _APPROVE_MODES:
+        _emit(translator().t("cli.need_approve", value=raw))
+        raise typer.Exit(EXIT_FAIL)
+    return value
 
 
 def _speech_choice(settings: Settings, speech: str, speech_backend: str) -> bool | None:

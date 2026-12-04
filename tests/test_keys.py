@@ -80,6 +80,10 @@ TZ_CMDS = (
     "/explain",
     "/status",
     "/key",
+    # Ф2 (§7): управление разрешениями инструментов — вне таблицы §9
+    "/tools",
+    "/allow name",
+    "/deny name",
     "/quit",
 )
 
@@ -124,8 +128,8 @@ def test_panel_actions_need_a_visual_frontend(surface: Surface) -> None:
 
 
 def test_every_action_but_the_keyless_ones_has_a_key() -> None:
-    # Act: QUIT и SHOW_KEY клавиш не имеют — только команды и палитра
-    keyless = {Action.QUIT, Action.SHOW_KEY}
+    # Act: QUIT, SHOW_KEY и команды Ф2 клавиш не имеют — только ввод и палитра
+    keyless = {Action.QUIT, Action.SHOW_KEY, Action.TOOLS, Action.ALLOW, Action.DENY}
 
     # Assert
     for binding in KEYMAP:

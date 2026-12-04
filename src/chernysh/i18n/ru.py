@@ -58,6 +58,78 @@ MESSAGES: dict[str, str] = {
     "tool.run_shell": "Выполняю команду {command}.",
     "tool.webfetch": "Открываю страницу {url}.",
     "tool.other": "Выполняю {name}.",
+    # --- инструменты: сводки, ошибки, описания для модели (§7, §17.5) ---
+    "tool.fs.read_file.desc": (
+        "Прочитать текстовый файл внутри песочницы; можно указать "
+        "первую строку и сколько строк взять."
+    ),
+    "tool.fs.list_dir.desc": "Список файлов и папок внутри песочницы с ограничением глубины.",
+    "tool.fs.write_file.desc": "Создать или целиком перезаписать текстовый файл внутри песочницы.",
+    "tool.fs.edit_file.desc": (
+        "Заменить в файле точный фрагмент old на new; нужно одно однозначное совпадение."
+    ),
+    "tool.search.desc": (
+        "Найти подстроку в файлах песочницы; вернуть файл, номер строки и строку."
+    ),
+    "tool.shell.desc": (
+        "Выполнить команду без оболочки; вернуть вывод и код возврата. "
+        "Всегда требует подтверждения."
+    ),
+    "tool.fs.arg.path": "Путь к файлу или папке внутри песочницы",
+    "tool.fs.arg.content": "Полный текст файла",
+    "tool.fs.arg.old": "Фрагмент, который нужно найти",
+    "tool.fs.arg.new": "Фрагмент, который поставить вместо него",
+    "tool.fs.arg.start_line": "Номер первой строки, начиная с 1",
+    "tool.fs.arg.max_lines": "Сколько строк прочитать",
+    "tool.fs.arg.depth": "Насколько глубоко спускаться в подпапки; 0 — только сама папка",
+    "tool.search.arg.query": "Что искать в файлах",
+    "tool.search.arg.glob": "Ограничить файлы шаблоном, например *.py",
+    "tool.search.arg.max_results": "Максимум совпадений в ответе",
+    "tool.search.arg.context": "Сколько соседних строк показать вокруг совпадения",
+    "tool.shell.arg.command": "Команда и её аргументы одной строкой",
+    "tool.shell.arg.timeout": "Сколько секунд ждать команду; 0 — взять из конфига",
+    "tool.title.file": "Изменить файл {path}",
+    "tool.title.shell": "Выполнить {command}",
+    "tool.shell.detail": "Без оболочки, {n} слов в команде, жду до {timeout} с",
+    "tool.shell.ok": "Команда завершилась без ошибок",
+    "tool.shell.code": "Код возврата {code}",
+    "tool.shell.cut": "вывод обрезан, {n} строк",
+    "tool.shell.empty": "Команда не указана",
+    "tool.shell.timeout": "Команда прервана по таймауту {seconds} с: {command}",
+    "tool.shell.interactive": "Интерактивная команда запрещена: {name}",
+    "tool.shell.wrapper": "Оболочки и обёртки запрещены: {name}",
+    "tool.read.summary": "Строки {a}-{b} из {total} в {path}",
+    "tool.write.summary": "Записано {size} байт в {path}",
+    "tool.edit.summary": "Изменено в {path}: совпадений {hits}",
+    "tool.list.summary": "Показано {n}",
+    "tool.list.summary_cut": "Показаны первые {n} записей, остальное обрезано",
+    "tool.search.summary": "Найдено {n}",
+    "tool.search.summary_cut": "Показаны первые {n} совпадений, остальное обрезано",
+    "tool.search.empty": "Совпадений не найдено",
+    "tool.diff.added": "добавлено {count}",
+    "tool.diff.removed": "удалено {count}",
+    "tool.diff.same": "без изменений",
+    "tool.diff.both": "добавлено {add}, удалено {removed}",
+    "tool.approve.explain": "{title}: подробности построчно",
+    "tool.approve.timeout": "Подтверждение не получено, действие отменено",
+    "tool.denied.summary": "Отклонено: {name}",
+    "tool.denied.model": (
+        "Пользователь отказал в действии «{name}». Не выполняй его и не предлагай "
+        "то же без новой просьбы."
+    ),
+    "tool.err.unknown": "Неизвестный инструмент {name}",
+    "tool.err.empty": "Инструмент вернул пустой вывод",
+    "tool.err.internal": "Инструмент завершился ошибкой",
+    "tool.err.outside": "Файл вне песочницы: {path}",
+    "tool.err.not_found": "Файл не найден: {path}",
+    "tool.err.not_dir": "Это не папка: {path}",
+    "tool.err.binary": "Файл не текстовый: {path}",
+    "tool.err.past_end": "В {path} всего {total}, запрошена строка {line}",
+    "tool.err.no_match": "В {path} нет такого фрагмента",
+    "tool.err.ambiguous": "В {path} несколько совпадений — уточни фрагмент",
+    "tool.err.empty_old": "Пустой фрагмент для замены",
+    "tool.err.too_large": "Файл слишком большой: {size} байт, максимум {limit}",
+    "tool.err.timeout": "Действие превысило {seconds} с",
     # --- §8, п. 4–6: нормализация текста для речи (a11y/speakable.py) ---
     "speech.code_notice": "Фрагмент кода, {count}. Сказать полностью?",
     "speech.table_notice": "Таблица, {count}. Сказать полностью?",
@@ -73,6 +145,8 @@ MESSAGES: dict[str, str] = {
     "unit.step": "шаг;шага;шагов",
     "unit.error": "ошибка;ошибки;ошибок",
     "unit.second": "секунда;секунды;секунд",
+    "unit.entry": "запись;записи;записей",
+    "unit.hit": "совпадение;совпадения;совпадений",
     "abbr.td": "так далее",
     "abbr.tp": "тому подобное",
     "abbr.sm": "смотри",
@@ -120,13 +194,30 @@ MESSAGES: dict[str, str] = {
     ),
     "chat.need_speech_mode": "Нужен режим озвучки: on, off, answer, trace или sr.",
     "chat.verbosity_now": "Подробности речи: {mode}.",
-    "chat.need_verbosity": "Нужен уровень: brief, normal или full.",
+    "chat.need_verbosity": "Нужен уровень: brief, normal или detailed.",
     "chat.need_key": "После /key нужна клавиша, например /key F7.",
     "chat.unknown_key": "Клавиши {key} в карте нет. /help покажет, что есть.",
     "chat.status_provider": "Профиль {name}, модель {model}.",
     "chat.status_speech": "Речь: {mode}, подробности: {verbosity}.",
     "chat.status_dialog": "Диалог {id}, реплик: {n}.",
     "chat.status_locale": "Язык интерфейса: {locale}.",
+    "chat.status_tools": "Инструменты: {state}.",
+    "chat.tools_on": "Инструменты включены: {names}.",
+    "chat.tools_off": "Инструменты выключены: модель их не видит и не зовёт.",
+    "chat.tools_none": "Разрешённых инструментов нет; /tools покажет, что есть.",
+    "chat.need_tool": "Нужно имя инструмента, например /allow read_file.",
+    "chat.tool_unknown": "Инструмента {name} нет. /tools покажет список.",
+    "chat.tool_allowed": "{name}: разрешён до конца диалога, спрашивать не буду.",
+    "chat.tool_denied": "{name}: разрешение отозвано, спрашиваю каждый раз.",
+    "chat.tools_disabled": "Инструменты сейчас выключены — включите /tools on.",
+    "chat.tool_state_allowed": "разрешён без вопроса",
+    "chat.tool_state_ask": "спрашиваю каждый раз",
+    "chat.tool_shell_locked": "run_shell подтверждается всегда — /allow его не выключает.",
+    "chat.tools_needs": "требуется подтверждение",
+    "chat.tools_short_off": "выключены",
+    "chat.tools_short_on": "включены, без вопроса: {names}",
+    "chat.tools_short_ask": "включены, каждый раз спрашиваю",
+    "chat.tools_auto": "без подтверждения",
     # --- цикл агента (ТЗ §6.1–§6.2) ---
     "agent.system": (
         "Отвечай по-русски, если пользователь не просит иначе. Пиши без markdown-разметки: "
@@ -141,6 +232,8 @@ MESSAGES: dict[str, str] = {
         "Превышен лимит шагов ({n}) — останавливаюсь, чтобы не гонять запросы впустую."
     ),
     "cli.new_dialog": "Новый диалог",
+    "cli.no_sandbox": "Песочницы {path} нет — укажите каталог или уберите --sandbox.",
+    "cli.need_approve": "--approve бывает always, writes или never; пришло {value}.",
     "cli.export.model": "Модель",
     "cli.export.masked": "«скрыто»",
     # --- команды (ТЗ §5, §16 Ф0) ---
@@ -154,6 +247,8 @@ MESSAGES: dict[str, str] = {
     "speech.hint.commands": "Команды:",
     "speech.hint.send": "отправить запрос (в web — Control плюс Enter)",
     "speech.hint.stop": "остановить генерацию и речь; в подтверждении — нет",
+    "approval.prompt": "Да, нет или объясни: ",
+    "approval.esc": "Отменено клавишей Esc.",
     "speech.hint.help": "все команды и клавиши, озвучивается",
     "speech.hint.repeat": "повторить последнее предложение",
     "speech.hint.copy": "скопировать последний ответ",
@@ -174,6 +269,9 @@ MESSAGES: dict[str, str] = {
     "speech.hint.status": "статус: модель, токены, баланс",
     "speech.hint.quit": "выйти",
     "speech.hint.show_key": "показать имя нажатой клавиши",
+    "speech.hint.tools": "какие инструменты включены",
+    "speech.hint.allow": "разрешить инструмент на весь диалог",
+    "speech.hint.deny": "отозвать разрешение инструмента",
     "speech.cmd.help": "Справка по клавишам и командам, озвучивается.",
     "speech.cmd.new": "Начать новый диалог.",
     "speech.cmd.sessions": "Показать список диалогов.",
@@ -188,6 +286,9 @@ MESSAGES: dict[str, str] = {
     "speech.cmd.explain": "Попросить объяснить последний ответ.",
     "speech.cmd.status": "Модель, токены, баланс.",
     "speech.cmd.key": "Показать имя следующей нажатой клавиши.",
+    "speech.cmd.tools": "Список инструментов и их разрешения.",
+    "speech.cmd.allow": "Разрешить инструмент name до конца диалога.",
+    "speech.cmd.deny": "Отозвать разрешение инструмента name.",
     "speech.cmd.quit": "Выйти из chernysh.",
     # --- doctor (ТЗ §5) ---
     "doctor.title": "Chernysh: диагностика",
@@ -393,7 +494,14 @@ def num_words(value: int, *, capitalize: bool = False, gender: str = "m") -> str
 
 
 #: род единиц измерения — числительное согласуется с последним разрядом (§8, п. 6)
-UNIT_GENDER = {"unit.line": "f", "unit.error": "f", "unit.second": "f", "unit.sentence": "n"}
+UNIT_GENDER = {
+    "unit.line": "f",
+    "unit.error": "f",
+    "unit.second": "f",
+    "unit.sentence": "n",
+    "unit.entry": "f",
+    "unit.hit": "n",
+}
 
 
 def unit_gender(key: str) -> str:

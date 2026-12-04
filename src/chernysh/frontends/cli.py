@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
-from typing import Any, Protocol, TextIO, runtime_checkable
+from typing import Any, Protocol, TextIO, cast, runtime_checkable
 
 from ..a11y.announce import Announcer, EventSpeaker, pick_backend
 from ..a11y.backends.base import BackendUnavailable
@@ -54,6 +54,14 @@ from ..core.export import render as render_export
 from ..core.provider import ProviderError
 from ..core.registry import ProviderRegistry
 from ..core.session import Sessions, in_thread
+from ..core.tools import (
+    ApprovalRequest,
+    Decision,
+    ToolContext,
+    ToolRuntime,
+    clean_env,
+    default_tools,
+)
 from ..i18n import Translator, translator
 
 #: как часто опрашивать наблюдателя за ``Esc`` — заметно для глаза, не греет CPU
@@ -286,6 +294,7 @@ class Chat:
         export_dir: куда писать ``/save`` (§6.3); пусто — :func:`config.data_dir`.
         session: id диалога, с которого начинаем (``chernysh resume``); пусто — новый.
         stream: стримить ответ; ``False`` — печатать целиком (§4.1).
+        runtime: исполнитель инструментов (§7); ``None`` — инструментов нет.
     """
 
     agent: Agent
@@ -300,6 +309,7 @@ class Chat:
     export_dir: str | Path = ""
     session: str = ""
     stream: bool = True
+    runtime: ToolRuntime | None = None
 
     def __post_init__(self) -> None:
         self._session = self.session
@@ -307,6 +317,8 @@ class Chat:
         self._cancel_requested = False
         self._answer = ""
         self._running: asyncio.Task[object] | None = None
+        #: наблюдатель текущего хода — через него подтверждение видит Escape (§7)
+        self._observer: Observer | None = None
         self._speaker = (
             EventSpeaker(self.announcer, tr=self.tr) if self.announcer is not None else None
         )
@@ -328,6 +340,9 @@ class Chat:
         session: str = "",
         model: str = "",
         stream: bool = True,
+        tools: bool = True,
+        sandbox: str = "",
+        approve: str = "",
     ) -> Chat:
         """Собрать line-mode из конфига.
 
@@ -344,6 +359,9 @@ class Chat:
             session: id диалога для продолжения (§6.3); пусто — новый.
             model: модель вместо значения профиля (§5).
             stream: ``False`` — отвечать без стрима.
+            tools: ``False`` — работать без инструментов (§7).
+            sandbox: корень песочницы вместо `agent.sandbox_root` из конфига.
+            approve: `always|writes|never` вместо значения конфига (§5).
 
         Returns:
             :class:`Chat`, готовый к :meth:`run`.
@@ -359,7 +377,7 @@ class Chat:
         talker = None
         if speech is True or (speech is None and conf.speech.source == "tts"):
             talker = cls.make_announcer(conf, tr)
-        return cls(
+        chat = cls(
             agent=Agent(store, providers, tr=tr, splitter=Chunker(), stream=stream),
             sessions=store,
             settings=conf,
@@ -372,6 +390,63 @@ class Chat:
             export_dir=data_dir() / "exports",
             session=session,
         )
+        if tools:
+            chat.enable_tools(sandbox=sandbox, approve=approve)
+        return chat
+
+    def enable_tools(self, *, sandbox: str | Path = "", approve: str = "") -> ToolRuntime:
+        """Подключить инструменты §7 к циклу агента.
+
+        Песочница берётся из `agent.sandbox_root` (§5), подтверждение — из
+        `agent.approve`; вызывается один раз при сборке :meth:`create`.
+
+        Args:
+            sandbox: каталог вместо значения конфига.
+            approve: `always|writes|never` вместо значения конфига.
+
+        Returns:
+            Рантайм, который теперь исполняет вызовы модели.
+        """
+        root = Path(sandbox or self.settings.agent.sandbox_root).expanduser().resolve()
+        runtime = ToolRuntime(
+            default_tools(self.tr),
+            ToolContext(
+                sandbox=root,
+                tr=self.tr,
+                env=clean_env(),
+                timeout_s=self.settings.agent.tool_timeout_s,
+            ),
+            bus=self.agent.bus,
+            approver=self._approve,
+            approve_mode=approve or self.settings.agent.approve,
+        )
+        self.runtime = runtime
+        self.agent.runtime = runtime
+        return runtime
+
+    def _approve(self, request: ApprovalRequest) -> Decision:
+        """Спросить разрешение строкой ввода (§7); Esc и конец файла — «нет».
+
+        Рантайм зовёт это из рабочего потока, поэтому печать идёт через
+        :meth:`_say` (она же озвучивает вопрос), а чтение блокирует только
+        этот поток, не цикл событий.
+        """
+        self._say(self.tr.t("speech.approval", title=request.title, detail=request.detail))
+        for line in request.lines:
+            self._print(line)
+        observer = self._observer
+        if observer is not None and observer.pressed:
+            # Escape нажат, пока вопрос печатался: тот же «нет», что и в §9
+            self._print(self.tr.t("approval.esc"))
+            return "no"
+        try:
+            answer = self.reader(self.tr.t("approval.prompt"))
+        except EOFError:
+            return "no"
+        if observer is not None and observer.pressed:
+            self._print(self.tr.t("approval.esc"))
+            return "no"
+        return cast("Decision", answer.strip().lower())
 
     @staticmethod
     def make_announcer(conf: Settings, tr: Translator) -> Announcer | None:
@@ -526,6 +601,10 @@ class Chat:
         )
         observer = self.escape()
         observer.start()
+        self._observer = observer
+        if self.runtime is not None:
+            # события §3 и история идут к одному диалогу — рантайм должен знать id
+            self.runtime.ctx.session_id = dialog
         ask: Callable[[str, str], Awaitable[object]] = self.agent.ask
         explain_turn: Callable[[str], Awaitable[object]] = self.agent.explain
         task = asyncio.create_task(explain_turn(dialog) if explain else ask(dialog, text))
@@ -583,7 +662,8 @@ class Chat:
                     spoken = str(payload.get("spoken", ""))
                     self._print(f"{self.tr.t('cli.error_prefix')}{spoken}")
                 case "done":
-                    if payload.get("finish_reason") == "cancelled":
+                    reason = str(payload.get("finish_reason", ""))
+                    if reason == "cancelled":
                         # §11: отмену видно словами, а не только кодом выхода
                         self._print(
                             self.tr.t("cli.request_cancelled")
@@ -592,7 +672,11 @@ class Chat:
                         )
                         if not first:
                             self._print(self.tr.t("cli.partial_saved"))
-                    return
+                        return
+                    if reason != "tool_calls":
+                        return
+                    # §6.1: это был круг с инструментом — впереди ещё один стрим,
+                    # поэтому печать не заканчиваем и префикс не повторяем.
 
     async def _speak_stream(self, queue: asyncio.Queue[object] | None) -> None:
         """Озвучивать стрим в очередь речи (при ``sr`` её нет — молчим, §11)."""
@@ -631,10 +715,66 @@ class Chat:
                 self._print(*await in_thread(self.status_lines))
             case Action.SHOW_KEY:
                 self._key(args)
+            case Action.TOOLS:
+                self._tools_cmd(args)
+            case Action.ALLOW:
+                self._permission(Action.ALLOW, args)
+            case Action.DENY:
+                self._permission(Action.DENY, args)
             case Action.QUIT:
                 self._say(self.tr.t("chat.bye"))
                 return QUIT
         return None
+
+    def tool_state_line(self) -> str:
+        """Одна строка ``/status`` про инструменты: есть/нет и разрешения (§7)."""
+        if self.runtime is None:
+            return self.tr.t("chat.tools_short_off")
+        allowed = sorted(self.runtime.allowed)
+        if allowed:
+            return self.tr.t("chat.tools_short_on", names=", ".join(allowed))
+        return self.tr.t("chat.tools_short_ask")
+
+    def _tools_cmd(self, args: tuple[str, ...]) -> None:
+        """`/tools` — список и разрешения; `/tools on|off` — включить/выключить (§7)."""
+        match args[0].lower() if args else "":
+            case "on" if self.runtime is None:
+                self.enable_tools()
+            case "off" if self.runtime is not None:
+                self.agent.runtime = self.runtime = None
+        if self.runtime is None:
+            self._say(self.tr.t("chat.tools_off"))
+            return
+        rows = [f"{name}: {self._tool_state_word(name)}" for name in self.runtime.names()]
+        self._say(self.tr.t("chat.tools_on", names="; ".join(rows)))
+
+    def _tool_state_word(self, name: str) -> str:
+        """Как инструмент спрашивает: `/allow` снял вопрос (§7)."""
+        key = "chat.tool_state_allowed" if name in self.runtime_allowed() else "chat.tool_state_ask"
+        return self.tr.t(key)
+
+    def runtime_allowed(self) -> set[str]:
+        """Разрешения текущего рантайма; пусто — если инструментов нет."""
+        return self.runtime.allowed if self.runtime is not None else set()
+
+    def _permission(self, action: Action, args: tuple[str, ...]) -> None:
+        """/allow и /deny — разрешение на весь диалог (§7)."""
+        if self.runtime is None:
+            self._fail("chat.tools_disabled")
+            return
+        if not args:
+            self._fail("chat.need_tool")
+            return
+        name = args[0].lower()
+        allowed = action is Action.ALLOW
+        if name == "run_shell" and allowed:
+            self._fail("chat.tool_shell_locked")
+            return
+        done = self.runtime.allow(name) if allowed else self.runtime.deny(name)
+        if not done:
+            self._fail("chat.tool_unknown", name=name)
+            return
+        self._say(self.tr.t("chat.tool_allowed" if allowed else "chat.tool_denied", name=name))
 
     async def _sessions(self, args: tuple[str, ...]) -> str | None:
         """/sessions — список, /open N — переключиться."""
@@ -802,6 +942,7 @@ class Chat:
             ),
             self.tr.t("chat.status_dialog", id=self._session or "-", n=count),
             self.tr.t("chat.status_locale", locale=self.settings.ui.locale),
+            self.tr.t("chat.status_tools", state=self.tool_state_line()),
         )
 
     # --- мелочь -------------------------------------------------------------

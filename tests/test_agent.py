@@ -47,22 +47,29 @@ class StubProvider:
         tokens: int | None = None,
         error: ProviderError | None = None,
         pause_after: int = 0,
+        script: list[list[Any]] | None = None,
+        tools: bool = False,
     ) -> None:
         """Args:
         events: лента событий провайдера.
         tokens: что вернёт ``count_tokens`` (``None`` — провайдер не считает).
         error: бросить эту ошибку вместо стрима.
         pause_after: после стольких событий зависнуть (тест отмены).
+        script: ленты по числу запросов — для циклов с инструментами (§6.1);
+            последней лентой отвечаем и дальше, чтобы не ловить `IndexError`.
+        tools: что скажет ``capabilities`` про поддержку инструментов (§4.4).
         """
         self.events = events
         self.tokens = tokens
         self.error = error
         self.pause_after = pause_after
+        self.script = list(script or [])
+        self.tools = tools
         self.requests: list[ChatRequest] = []
         self.closed = False
 
     async def capabilities(self) -> Capabilities:
-        return Capabilities(stream=True, token_count=self.tokens is not None)
+        return Capabilities(stream=True, token_count=self.tokens is not None, tools=self.tools)
 
     async def models(self) -> list[str]:
         return ["m"]
@@ -74,7 +81,11 @@ class StubProvider:
     async def _stream(self) -> AsyncIterator[Any]:
         if self.error is not None:
             raise self.error
-        for index, event in enumerate(self.events, start=1):
+        if self.script:
+            batch = self.script.pop(0) if len(self.script) > 1 else self.script[0]
+        else:
+            batch = self.events
+        for index, event in enumerate(batch, start=1):
             yield event
             if index == self.pause_after:
                 await asyncio.sleep(30)

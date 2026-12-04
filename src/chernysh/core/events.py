@@ -363,12 +363,10 @@ class StreamProjector:
         if isinstance(event, Reasoning):
             return "reasoning", {"text": event.text, "source": event.source}
         if isinstance(event, ToolCallEvent):
-            return "tool_call", {
-                "step": 0,
-                "name": event.call.name,
-                "args": event.call.arguments,
-                "call_id": event.call.id,
-            }
+            # §3: событие `tool_call` живёт в шине один раз — его шлёт цикл агента,
+            # где настоящий `step`. Отсюда только фрагмент стрима (§4.3): дубль
+            # озвучивался бы дважды и путал счёт шагов в панели.
+            return None
         if isinstance(event, Usage):
             return "usage", {
                 "prompt": event.prompt,

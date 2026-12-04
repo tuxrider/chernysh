@@ -26,24 +26,32 @@
 
 ## Окружение этой машины
 
-`uv` в PATH нет, `.venv` был собран на другой машине (`home = C:\Users\shkol\...`)
-и не запускался. Пересоздан тем же `uv 0.13.12`, что выводил `uv.lock`:
+`uv` лежал вне PATH (pip поставил его в `%APPDATA%\Python\Python312\Scripts`);
+эта строка добавлена в **пользовательский** PATH, поэтому команды README
+(`uv run …`) работают в новом окне терминала. В уже открытом:
+`$env:Path += ";$env:APPDATA\Python\Python312\Scripts"` (PowerShell) или вообще без
+uv — `.\.venv\Scripts\chernysh.exe doctor`.
+
+`.venv` был собран на другой машине (`home = C:\Users\shkol\...`) и не запускался;
+пересобран тем же `uv 0.13.12`, что выводил `uv.lock`:
 
 ```powershell
-$env:PATH += ";$env:APPDATA\Python\Python312\Scripts"   # uv.exe лежит здесь
 uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 786 зелёных, ~31 с
+uv run pytest -q          # 794 зелёных, ~30 с
 uv run chernysh doctor
 ```
 
-Ключей провайдера на этой машине нет: `chernysh config set-key --profile gigachat`
-(`doctor` это честно говорит). push в `origin` требует учётных данных —
-`git ls-remote` работает, `git push` даёт `Authentication failed` (в
-менеджере учётных данных Windows записи для `git.sourcecraft.dev` нет или она
-без права записи).
+`doctor` возвращает код 1, если хоть одна строка красная, — на этой машине так и
+есть: ключа провайдера нет (`chernysh config set-key --profile gigachat`).
+
+Отдельно: `FORCE_COLOR=0` в окружении (частое дело в CI) заставлял `rich` красить
+справку, и три теста на текст `--help` падали, а не столько тест, сколько
+пользователь терял имена флагов в узком окне. Нормализация — в `quiet_color_env()`
+(`frontends/cli.py`), вызывается из `main()` и из `Chat`; тесты больше не зависят
+от терминала (автофикстура `fixed_terminal` в `tests/conftest.py`).
 
 ## Состояние фаз
 

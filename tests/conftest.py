@@ -41,6 +41,19 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def fixed_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Известная ширина и никакой краски: иначе тест зависит от терминала (§14).
+
+    Без `COLUMNS` `rich` берёт ширину консоли, а `FORCE_COLOR` (даже `=0`) для
+    него — разрешение печатать ANSI. В раскрашенной таблице на 80 колонках typer
+    вырезает имена опций, и проверка текста `--help` живёт или падает в
+    зависимости от окна, из которого запущен pytest.
+    """
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+
+
 @pytest.fixture
 def sleeper() -> RecordingSleeper:
     """Записывает паузы ретраев вместо сна."""

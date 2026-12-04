@@ -55,7 +55,7 @@ from .core.events import spoken_for
 from .core.provider import LLMProvider, ProviderError
 from .core.registry import ProviderRegistry
 from .core.session import Sessions
-from .frontends.cli import plain
+from .frontends.cli import plain, quiet_color_env
 from .i18n import Translator, translator
 
 app = typer.Typer(
@@ -628,6 +628,8 @@ def version() -> None:
 def main() -> None:
     """Точка входа ``python -m chernysh``; код выхода ставит ``typer.Exit``."""
     _utf8_console()
+    # справку группы typer печатает до callback — цвет нормализуем здесь (§11)
+    quiet_color_env()
     app()
 
 

@@ -23,7 +23,7 @@ from chernysh.config import data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
-from chernysh.frontends.cli import plain
+from chernysh.frontends.cli import plain, quiet_color_env
 from chernysh.i18n import translator
 from tests.helpers import ScriptedServer, sse_response, sse_text
 
@@ -583,6 +583,60 @@ def test_color_survives_without_no_color(monkeypatch: pytest.MonkeyPatch) -> Non
 
     # Act / Assert
     assert plain("[31mГотово[0m") == "[31mГотово[0m"
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "no", "off", "", " 0 "])
+def test_force_color_off_is_not_a_permission_to_paint(
+    raw: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§11: `rich` видит сам факт переменной как «красить»; конвенция — обратное."""
+    # Arrange
+    monkeypatch.setenv("FORCE_COLOR", raw)
+
+    # Act
+    quiet_color_env()
+
+    # Assert
+    assert "FORCE_COLOR" not in os.environ
+
+
+def test_force_color_on_survives(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange
+    monkeypatch.setenv("FORCE_COLOR", "1")
+
+    # Act
+    quiet_color_env()
+
+    # Assert: «красить» просили сами — не мешаем
+    assert os.environ.get("FORCE_COLOR") == "1"
+
+
+def test_help_under_force_color_zero_lists_every_flag(tmp_path: Path) -> None:
+    """Справка `chat --help` с `FORCE_COLOR=0`: без ANSI и без вырезанных опций.
+
+    Раскрашенная таблица в 80 колонок не вмещает `--sandbox`, и скринридер читал
+    бы список флагов не полный (§11). Переменная стоит в CI чаще, чем кажется.
+    """
+    # Arrange
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "FORCE_COLOR": "0", "COLUMNS": "80", "CHERNYSH_CONFIG": str(tmp_path)}
+
+    # Act
+    result = subprocess.run(
+        [sys.executable, "-m", "chernysh", "chat", "--help"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        check=False,
+    )
+
+    # Assert
+    assert "\x1b[" not in result.stdout, result.stdout[:200]
+    for flag in ("--sandbox", "--tools", "--approve", "--speech"):
+        assert flag in result.stdout, flag
 
 
 def test_chat_refuses_a_sandbox_that_is_not_there(

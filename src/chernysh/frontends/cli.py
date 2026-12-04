@@ -227,6 +227,24 @@ def use_utf8(stream: TextIO) -> None:
         stream.reconfigure(encoding="utf-8")
 
 
+#: значения `FORCE_COLOR`, которые означают «цвета нет» (конвенция force-color)
+COLOR_OFF = frozenset({"", "0", "false", "no", "off"})
+
+
+def quiet_color_env() -> None:
+    """`FORCE_COLOR=0` — это «не красить», а не «красить вопреки запрету» (§11).
+
+    `rich` считает сам факт переменной разрешением печатать ANSI и при этом
+    игнорирует `NO_COLOR` (§5). На практике это стоит пользователю половины
+    справки: `chat --help` выходит раскрашенным, а в 80 колонок из него вырезаются
+    имена опций — скринридер читает не полный список флагов. Убираем переменную при
+    «выключенных» значениях, чтобы решением оставался `NO_COLOR`.
+    """
+    raw = os.environ.get("FORCE_COLOR")
+    if raw is not None and raw.strip().lower() in COLOR_OFF:
+        del os.environ["FORCE_COLOR"]
+
+
 def _watch_ctrl_c(handler: Callable[[int, FrameType | None], None]) -> Any:
     """Поставить обработчик SIGINT; вернуть прежний (``None`` — не получилось)."""
     try:
@@ -514,6 +532,7 @@ class Chat:
     async def arun(self) -> int:
         """Асинхронная часть :meth:`run` — одна, чтобы тесты не плодили loop."""
         use_utf8(self.out)
+        quiet_color_env()
         self._open_history()
         # §13 П‑1 шаг 1: подсказка первого запуска не только видима, но и слышна
         self._say(
@@ -549,6 +568,7 @@ class Chat:
     async def once(self, text: str) -> int:
         """Один ход и выход — так же печатает ``chernysh ask`` (§11)."""
         use_utf8(self.out)
+        quiet_color_env()
         self._open_history()
         outcome = await self._turn(text)
         await self._release()

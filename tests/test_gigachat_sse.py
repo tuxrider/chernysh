@@ -289,3 +289,60 @@ def test_request_has_trace_headers(make_gigachat: Giga) -> None:
     assert request.headers["X-Request-ID"]
     assert request.headers["User-Agent"].startswith("chernysh/")
     assert request.headers["Authorization"] == "Bearer tok-1"
+
+
+# --- живая форма v2: `messages[]` без `choices` (замер 2026-12-04) ----------------
+
+LIVE_V2_DELTA = (
+    "event: response.message.delta\n"
+    'data: {"model":"GigaChat-2:2.0.30.01","created_at":1796413518,'
+    '"messages":[{"role":"assistant","content":[{"text":"Август"}]}]}\n\n'
+)
+LIVE_V2_DONE = (
+    "event: response.message.done\n"
+    'data: {"model":"GigaChat-2:2.0.30.01","created_at":1796413518,"finish_reason":"stop",'
+    '"usage":{"input_tokens":20,"output_tokens":4,"total_tokens":24}}\n\n'
+)
+
+
+def test_v2_messages_without_choices_still_yields_text(make_gigachat: Giga) -> None:
+    """Пример в спеке показывает `choices[].delta`, живой сервер отдаёт `messages[]`.
+
+    Разбирались только `choices` — и ответ терялся молча: «Модель не вернула текста»
+    при HTTP 200 (§17.11: расхождение фиксировать, а не подгонять молча).
+    """
+    # Arrange
+    provider = make_gigachat([sse_response(LIVE_V2_DELTA + LIVE_V2_DONE)], protocol="v2")
+
+    # Act
+    events = collect(provider)
+
+    # Assert
+    assert types(events) == ["delta", "usage", "finish"]
+    assert text_of(events) == "Август"
+
+
+def test_v2_string_content_is_read_too(make_gigachat: Giga) -> None:
+    # Arrange: та же форма, но `content` строкой (§19, вопрос 6)
+    body = LIVE_V2_DELTA.replace('"content":[{"text":"Август"}]', '"content":"Тепло"')
+    provider = make_gigachat([sse_response(body + LIVE_V2_DONE)], protocol="v2")
+
+    # Act / Assert
+    assert text_of(collect(provider)) == "Тепло"
+
+
+def test_v2_done_replay_is_not_spoken_twice(make_gigachat: Giga) -> None:
+    """Если `done` повторит весь текст, двойная озвучка хуже тишины (§8)."""
+    # Arrange
+    done = LIVE_V2_DONE.replace(
+        '"finish_reason":"stop"',
+        '"messages":[{"role":"assistant","content":[{"text":"Август"}]}],"finish_reason":"stop"',
+    )
+    provider = make_gigachat([sse_response(LIVE_V2_DELTA + done)], protocol="v2")
+
+    # Act
+    events = collect(provider)
+
+    # Assert
+    assert text_of(events) == "Август"
+    assert types(events).count("delta") == 1

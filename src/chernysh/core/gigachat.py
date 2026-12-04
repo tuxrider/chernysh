@@ -120,6 +120,8 @@ class StreamParser:
     tool_state_id: str = ""
     dropped: int = 0
     text_chars: int = 0
+    #: что уже отдано в стрим — нужно, чтобы `*.done` не повторил реплику (§8)
+    emitted: str = ""
     saw_usage: bool = False
     finished: bool = False
 
@@ -180,10 +182,11 @@ class StreamParser:
             return self.feed_builtin_tool(event_name, payload)
         events: list[ProviderEvent] = []
         reason = payload.get("finish_reason") or _first_finish_reason(payload)
-        for choice in _choices(payload):
-            source = choice.get("delta")
-            if not isinstance(source, dict):
-                source = choice.get("message")
+        final = event_name.endswith(".done")
+        for source in _v2_parts(payload):
+            if final and _already_said(source, self.emitted):
+                # `done` повторил сказанное: вторая озвучка той же фразы — хуже, чем тишина
+                continue
             events.extend(self.feed_delta(source))
         events.extend(self.usage_events(payload))
         if reason:
@@ -231,6 +234,7 @@ class StreamParser:
             if not content:
                 return []
             self.text_chars += len(content)
+            self.emitted += content
             return [Delta(text=content)]
         if isinstance(content, list):
             events: list[ProviderEvent] = []
@@ -241,6 +245,7 @@ class StreamParser:
                 text = part.get("text")
                 if isinstance(text, str) and text:
                     self.text_chars += len(text)
+                    self.emitted += text
                     events.append(Delta(text=text))
                 call = part.get("function_call")
                 if isinstance(call, dict):
@@ -865,6 +870,19 @@ async def _error_body(response: httpx.Response) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _plain_text(content: Any) -> str:
+    """Текст из `content` любой формы v2: строка или массив `{text: …}` (§4.1)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            str(part.get("text"))
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+    return ""
+
+
 def _choices(payload: dict[str, Any]) -> list[dict[str, Any]]:
     raw = payload.get("choices")
     if not isinstance(raw, list):
@@ -878,6 +896,34 @@ def _first_finish_reason(payload: dict[str, Any]) -> str | None:
         if reason:
             return str(reason)
     return None
+
+
+def _v2_parts(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Откуда v2 берёт текст: `choices[].delta|message` или верхний `messages[]`.
+
+    Пример в спецификации показывает `choices[].delta`, а живой GigaChat-2
+    (замер 2026-12-04, `GigaChat-2:2.0.30.01`) отдаёт `messages:[{role,content}]`
+    без `choices`. Читались только `choices` — и ответ терялся молча, «Модель не
+    вернула текста» (§17.11: расхождение фиксировать, а не подгонять молча).
+    """
+    parts: list[dict[str, Any]] = []
+    for choice in _choices(payload):
+        for key in ("delta", "message"):
+            source = choice.get(key)
+            if isinstance(source, dict):
+                parts.append(source)
+    for message in as_list(payload, "messages"):
+        if isinstance(message, dict):
+            parts.append(message)
+    return parts
+
+
+def _already_said(source: dict[str, Any], emitted: str) -> bool:
+    """Повтор ли это: текст сообщения уже отдан в стрим (§8, без двойной озвучки)."""
+    text = _plain_text(source.get("content"))
+    if not text or not emitted:
+        return False
+    return text in emitted or emitted.startswith(text)
 
 
 def _expiry_seconds(body: dict[str, Any], now: float) -> float:

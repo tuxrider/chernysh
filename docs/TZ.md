@@ -152,6 +152,7 @@ class LLMProvider(Protocol):
 | Чат v2 | `POST /v2/chat/completions`: `messages[].content = [{text},{files}]`, `tools[{functions:{specifications:[...]}}]`, `tool_config{mode:auto\|forced, function_name\|tool_name}`, `model_options{temperature,top_p,max_tokens,response_format,parallel_tool_calls}`, `stream`, `update_interval` | 1454, 2735, 2808, 2856 |
 | Поток v1 | SSE `data: {...}` … `data: [DONE]` | 2035 |
 | Поток v2 | SSE `event: response.message.delta` / `response.message.done` (+ `response.tool.in_progress`, `response.tool.completed`), **без `[DONE]`** | 1454 |
+| Ответ v2 (живой) | `GigaChat-2:2.0.30.01` кладёт текст в верхний `messages[].content[].text`, а не в `choices[].delta`, как в примере спеки; `content` в запросе обязан быть массивом — строка даёт `400 invalid JSON syntax`. Обе формы читаются, ADR-0020 | замер 2026-12-04 |
 | Файлы | `GET /files` (список), `POST /files` (multipart `file`, `purpose=general`) → `id`; в сообщении `attachments: [{file_id, access:"private"}]` (v1) или `content[].files` (v2); `GET /files/{file}` (метаданные), `GET /files/{file_id}/content`, удаление — `POST /files/{file}/delete` (не `DELETE`); поддерживаются txt/pdf/docx/epub/xlsx, изображения, аудио mp3/wav/ogg/opus/m4a/webm | 564, 620, 760, 819, 856 |
 | Прочее | `GET /models`, `GET /models/{model}`, `GET /balance`, `POST /tokens/count`, `POST /embeddings`, `POST /functions/validate`, `GET/POST /batches`, `GET /ai/check` | 494, 920, 424, 352, 1170, 1343, 1247, 1122 |
 | Заголовки | `X-Client-ID`, `X-Request-ID`, `X-Session-ID`, `User-Agent` (рекомендуется, помогает избежать ошибки авторизации) | 256+ |
@@ -803,6 +804,14 @@ DoD задачи (все пункты обязательны): код + типы
   certificate in certificate chain` — корня Минцифры в хранилище Python нет (§18).
   Озвучка вела чистить сеть, а надо ставить бандл. Теперь отдельный код `cert`,
   ноль повторов и фраза с действием (ADR-0019, §4.5).
+- **36. Живой v2 отдаёт текст не там, где пример в спеке**: `messages[].content[].text`
+  вместо `choices[].delta.content`, из-за чего при HTTP 200 пользователь слышал
+  «Модель не вернула текста» (ADR-0020). Парсер читает обе формы; `content` в
+  запросе остаётся массивом (строка → `400`).
+- **37. `POST /tokens/count` на тарифе PERS отвечает `403` от nginx** (HTML, не JSON
+  провайдера): счётчик токенов — вспомогательный (§6.1.1), поэтому отказ больше не
+  роняет ход: агент уходит на оценку `len//4` (§4.3) и перестаёт звать счётчик до
+  конца диалога (ADR-0020).
 
 
 1. Какие модели реально принимают аудио-вложения (`modalities` в `/models`) — влияет на Ф5 и на выбор ASR.
@@ -810,7 +819,10 @@ DoD задачи (все пункты обязательны): код + типы
 3. `update_interval` в v2 — подтвердить поведение на реальном стриме (в схеме присутствует, строка 2808).
 4. Точные лимиты: размер файла, число сообщений, `429`-политика на тарифе `PERS`.
 5. SaluteSpeech (вне `api.yml`): scope и эндпоинты для ASR/TTS — только если Ф5 пойдёт через облако.
-6. Обязателен ли массив `content` в v2 для всех моделей или допустима строка (совместимость v1↔v2).
+6. Обязателен ли массив `content` в v2 для всех моделей или допустима строка (совместимость v1↔v2). Замер 2026-12-04: на `GigaChat-2` строка в запросе
+   отвергается (`400`), ответ приходит `[{text}]` (ADR-0020) — но это одна модель
+   и один тариф, матрицу «модель × форма» надо снять на GigaChat-3 и на локальных
+   серверах.
 7. Какие локальные рантаймы и версии тестируем в v1: Ollama, LM Studio, llama.cpp server, vLLM — зафиксировать матрицу после Ф0 (влияет на пробы возможностей).
 8. Разнообразие `reasoning_content`: `delta.reasoning_content` (vLLM/DeepSeek) vs `delta.reasoning` (Ollama) — подтвердить на реальных серверах, добавить в адаптер оба ключа.
 9. `max_tokens` vs `max_completion_tokens` у разных OpenAI-совместимых серверов — зафиксировать фолбэк-правило (§4.3).

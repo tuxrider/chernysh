@@ -41,6 +41,7 @@ from .provider import (
     ToolCallEvent,
     ToolSpec,
     Usage,
+    estimate_tokens,
 )
 from .registry import ProviderRegistry
 from .session import (
@@ -134,6 +135,8 @@ class Agent:
         self.stream = stream
         self._tools: list[ToolCallEvent] = []
         self._usage: Usage | None = None
+        #: счётчик токенов отказался в этом диалоге — уходим на оценку (§6.1.1)
+        self._count_dead = False
         #: профили+модели, о деградации которых уже сказали (ADR-0013: один раз)
         self._noticed: set[str] = set()
 
@@ -378,19 +381,40 @@ class Agent:
     async def _trim(
         self, rows: list[Message], client: LLMProvider, *, budget: int
     ) -> list[Message]:
-        """Обрезать историю по токенам провайдера, если он их считает (§6.1.1)."""
+        """Обрезать историю по токенам провайдера, если он их считает (§6.1.1).
+
+        Счётчик — вспомогательный, а не обязательный: на этой машине
+        `POST /tokens/count` отдаёт 403 от nginx (замер 2026-12-04), и из-за него
+        диалог обязан не умирать: берём грубую оценку `estimate_tokens` (§4.3) и
+        больше в этом диалоге счётчик не зовём.
+        """
         if not rows:
             return rows
-        count = await client.count_tokens(rows)
-        if count is None or count <= budget:
+        count = await self._count(client, rows)
+        if count is None:
+            count = estimate_tokens("".join(row.content for row in rows))
+        if count <= budget:
             return rows
         kept = list(rows)
         while len(kept) > 2:
             del kept[1]  # system первый, последний вопрос — всегда
-            recount = await client.count_tokens(kept)
-            if recount is None or recount <= budget:
+            recount = await self._count(client, kept)
+            if recount is None:
+                recount = estimate_tokens("".join(row.content for row in kept))
+            if recount <= budget:
                 break
         return kept
+
+    async def _count(self, client: LLMProvider, rows: list[Message]) -> int | None:
+        """Токены провайдера; отказ счётчика не ошибка хода (§17.3, §6.1.1)."""
+        if self._count_dead:
+            return None
+        try:
+            return await client.count_tokens(rows)
+        except ProviderError:
+            # молча: пользователь не должен слышать про внутреннюю страховку
+            self._count_dead = True
+            return None
 
     async def _tool_round(self, session_id: str, step: int) -> bool:
         """Исполнить вызовы модели и положить исходы в историю (§6.1).

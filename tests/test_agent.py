@@ -385,3 +385,60 @@ def test_second_request_sees_previous_answer(sessions: Sessions) -> None:
         "Первый ответ.",
         "два",
     ]
+
+
+class CountingBrokenStub(StubProvider):
+    """Провайдер, у которого `/tokens/count` отказывает, а чат жив (§6.1.1)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.counter_calls = 0
+
+    async def count_tokens(self, messages: list[Message]) -> int | None:
+        self.counter_calls += 1
+        raise ProviderError("auth", i18n_key="error.forbidden.spoken", status=403)
+
+
+def broken_counter(sessions: Sessions, events: list[Any]) -> tuple[Agent, CountingBrokenStub]:
+    """Так же собирает CLI, только счётчик токенов здесь умеет отказывать."""
+    provider = CountingBrokenStub(events, tokens=10_000)
+    agent = Agent(
+        sessions,
+        cast(ProviderRegistry, _StubRegistry(provider)),
+        bus=EventBus(),
+        splitter=Chunker(),
+    )
+    return agent, provider
+
+
+def test_broken_token_counter_does_not_kill_the_turn(sessions: Sessions) -> None:
+    """Замер 2026-12-04: на этой машине `/tokens/count` отвечает 403 от nginx.
+
+    Счётчик вспомогательный (§6.1.1): из-за него ход не имеет права падать —
+    агент уходит на оценку `len//4` (§4.3) и перестаёт его звать.
+    """
+    # Arrange
+    for index in range(10):
+        sessions.append("s1", "user", f"реплика {index}")
+    agent, provider = broken_counter(sessions, [Delta(text="Есть ответ."), Finish()])
+
+    # Act
+    turn = run(agent.ask("s1", "текущий"))
+
+    # Assert
+    assert turn.text == "Есть ответ."
+    assert turn.error is None
+    assert agent._count_dead is True
+    assert provider.counter_calls == 1
+
+
+def test_token_counter_is_asked_once_per_dialog(sessions: Sessions) -> None:
+    # Arrange: второй ход не должен снова биться в отказавший эндпоинт
+    agent, provider = broken_counter(sessions, [Finish(), Finish()])
+
+    # Act
+    run(agent.ask("s1", "раз"))
+    run(agent.ask("s1", "два"))
+
+    # Assert
+    assert provider.counter_calls == 1

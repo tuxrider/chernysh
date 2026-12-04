@@ -164,6 +164,37 @@ class TtyObserver:
                 return
 
 
+def file_history(path: str | Path) -> Any:
+    """Файл истории ввода, который не может уронить чат (§11, §17.3).
+
+    Поймано на живой машине (Windows, NVDA): каталог `state/` не создавался, и
+    `prompt_toolkit` падал в потоке событий прямо на `Enter` с предложением «Press
+    ENTER to continue…». Для скринридера это тупик: строка введена, ответа нет.
+    Поэтому каталог создаём заранее, а запись терпит ошибку — стрелка вверх
+    пропадает, чат живёт.
+
+    Args:
+        path: файл истории (`state_dir()/history`, §11).
+
+    Returns:
+        Экземпляр `FileHistory` с подажением ошибок записи.
+    """
+    from prompt_toolkit.history import FileHistory
+
+    target = Path(path)
+    with contextlib.suppress(OSError):  # нет прав на домашний каталог — история не главное
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+    class _QuietHistory(FileHistory):
+        """Та же история, но отказ записи не выходит в поток событий."""
+
+        def store_string(self, string: str) -> None:
+            with contextlib.suppress(OSError):
+                super().store_string(string)
+
+    return _QuietHistory(str(target))
+
+
 def make_reader(history: Path) -> Reader:
     """Чем читать строку ввода: история по §11, а без терминала — обычный ``input``.
 
@@ -186,10 +217,9 @@ def make_reader(history: Path) -> Reader:
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.completion import WordCompleter
-        from prompt_toolkit.history import FileHistory
 
         session: PromptSession[str] = PromptSession(
-            history=FileHistory(str(history)),
+            history=file_history(history),
             completer=WordCompleter([f"/{cmd.name}" for cmd in commands()]),
             complete_while_typing=False,
         )

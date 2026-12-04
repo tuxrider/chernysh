@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -23,7 +24,7 @@ from chernysh.config import data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
-from chernysh.frontends.cli import plain, quiet_color_env
+from chernysh.frontends.cli import file_history, make_reader, plain, quiet_color_env
 from chernysh.i18n import translator
 from tests.helpers import ScriptedServer, sse_response, sse_text
 
@@ -704,3 +705,39 @@ def test_ask_stays_tool_free_by_default(runner: CliRunner, app_config: Path) -> 
     # Assert
     assert monkeyprompt not in result.stdout
     assert "--tools" in result.stdout
+
+
+def test_history_file_creates_its_directory(tmp_path: Path) -> None:
+    """§11: каталог `state/` не создавался — `prompt_toolkit` падал на `Enter`.
+
+    Падение было внутри потока событий («Press ENTER to continue…»), то есть для
+    пользователя со скринридером это тупик: строка введена, ответа нет.
+    """
+    # Arrange
+    target = tmp_path / "state" / "history"
+
+    # Act
+    made = file_history(target)
+    made.store_string("тут?")
+
+    # Assert
+    assert target.parent.is_dir()
+    assert "тут?" in target.read_text(encoding="utf-8")
+
+
+def test_history_write_failure_leaves_the_chat_alive(tmp_path: Path) -> None:
+    """Нет прав на запись в историю — стрелка вверх пропадает, чат живёт (§17.3)."""
+    # Arrange
+    made = file_history(tmp_path / "state" / "history")
+    shutil.rmtree(tmp_path / "state")
+
+    # Act / Assert: без исключения
+    made.store_string("тихо")
+
+
+def test_reader_without_a_terminal_is_plain_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange: пайп и тесты не должны получать перерисовку строки ввода (§11)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    # Act / Assert
+    assert make_reader(Path("нет-такого-файла")) is input

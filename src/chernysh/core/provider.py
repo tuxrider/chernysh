@@ -259,6 +259,30 @@ class ProviderError(Exception):
     def retryable(self) -> bool:
         return self.retry_attempts > 0
 
+    def __copy__(self) -> ProviderError:
+        """Копия без `deepcopy`: у ошибки обязательный keyword-аргумент (§17.3).
+
+        Стандартный `copy.deepcopy` восстанавливает исключение позиционными
+        аргументами и падает с `TypeError: missing i18n_key` — то есть сама ошибка
+        производила новую ошибку. Здесь этого достаточно: поля неизменяемые, а
+        `params` копируется отдельно.
+        """
+        return ProviderError(
+            self.code,
+            i18n_key=self.i18n_key,
+            status=self.status,
+            detail=self.detail,
+            retry_in_s=self.retry_in_s,
+            hint_key=self.hint_key,
+            retry_attempts=self.retry_attempts,
+            params=dict(self.params),
+        )
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ProviderError:
+        clone = self.__copy__()
+        memo[id(self)] = clone
+        return clone
+
 
 @dataclass(slots=True)
 class RetryPolicy:

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import copy
 import ssl
 
 import httpx
 import pytest
 
+from chernysh.core.capabilities import ProbeResult
 from chernysh.core.events import error_payload, spoken_for
 from chernysh.core.provider import (
+    Capabilities,
+    ProviderError,
     as_list,
     cert_problem,
     error_from_status,
@@ -267,3 +271,41 @@ def test_cert_problem_stops_on_a_cause_loop() -> None:
 
     # Act / Assert
     assert cert_problem(outer) is False
+
+
+def test_provider_error_survives_deepcopy() -> None:
+    """Копия ошибки не должна производить новую ошибку (§17.3).
+
+    Без `__deepcopy__` стандартный `copy.deepcopy` зовёт `Exception.__new__` и
+    падает на обязательном `i18n_key` — трещина всплывала ровно там, где ошибку
+    хотели сохранить или залогировать целиком.
+    """
+    # Arrange
+    err = ProviderError(
+        "network", i18n_key="error.network.spoken", status=599, params={"n": 2}, retry_attempts=2
+    )
+
+    # Act
+    clone = copy.deepcopy(err)
+
+    # Assert: поля совпадают, словарь не общий
+    assert clone.code == "network" and clone.i18n_key == "error.network.spoken"
+    assert clone.status == 599 and clone.retry_attempts == 2
+    assert clone.params == {"n": 2} and clone.params is not err.params
+
+
+def test_probe_result_copies_with_its_error() -> None:
+    # Arrange: проба не дошла — ошибка живёт в результате (§4.4)
+    result = ProbeResult(
+        capabilities=Capabilities(),
+        ok=False,
+        notes=["probe"],
+        error=ProviderError("auth", i18n_key="error.forbidden.spoken"),
+    )
+
+    # Act
+    other = copy.deepcopy(result)
+
+    # Assert
+    assert other.error is not None and other.error is not result.error
+    assert other.notes == ["probe"]

@@ -347,6 +347,7 @@ MESSAGES: dict[str, str] = {
     "doctor.token_missing": "не получен: {reason}",
     "doctor.balance": "Баланс",
     "doctor.balance_value": "{n} токенов",
+    "doctor.balance_unavailable": "не отдаётся на этом тарифе; доступ к модели это не отменяет",
     "doctor.reachable": "Доступность адреса",
     "doctor.reachable_ok": "отвечает",
     "doctor.reachable_fail": "не отвечает по адресу {url}",

@@ -19,14 +19,15 @@ import pytest
 from typer.testing import CliRunner
 
 from chernysh import __version__
-from chernysh.__main__ import EXIT_FAIL, app
-from chernysh.config import data_db_path
+from chernysh.__main__ import EXIT_FAIL, _auth_rows, app
+from chernysh.config import ProviderProfile, data_db_path
 from chernysh.core.openai_compat import OpenAICompatProvider
+from chernysh.core.provider import ProviderError
 from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
 from chernysh.frontends.cli import file_history, make_reader, plain, quiet_color_env
 from chernysh.i18n import translator
-from tests.helpers import ScriptedServer, sse_response, sse_text
+from tests.helpers import ScriptedServer, run, sse_response, sse_text
 
 CONFIG = """
 [provider]
@@ -756,3 +757,36 @@ def test_reader_without_a_terminal_is_plain_input(monkeypatch: pytest.MonkeyPatc
 
     # Act / Assert
     assert make_reader(Path("нет-такого-файла")) is input
+
+
+def test_doctor_balance_failure_does_not_claim_a_tariff_problem() -> None:
+    """403 на `/balance` при живом токене — недоступность эндпоинта, не доступ (§5).
+
+    Замер 2026-12-04: `/balance` отвечает 403 от nginx с HTML-телом, при этом
+    `/v1/models` и чат дают 200, а `X-Client-Id`/`X-Session-Id` ничего не меняют.
+    Общая фраза про тариф уводила бы пользователя проверять доступ, которого ему
+    и так дают (ADR-0025).
+    """
+
+    class _Client:
+        async def access_token(self, *, force: bool = False) -> str:
+            return "токен"
+
+        def token_ttl(self) -> float:
+            return 1800.0
+
+        async def balance(self) -> int:
+            raise ProviderError("auth", i18n_key="error.forbidden.spoken", status=403)
+
+    # Act
+    rows = run(
+        _auth_rows(
+            _Client(), ProviderProfile(kind="gigachat", model="GigaChat-2"), translator("ru")
+        )
+    )
+    balance = [row for row in rows if row.label == translator("ru").t("doctor.balance")]
+
+    # Assert
+    assert balance and not balance[0].ok
+    assert "не отдаётся на этом тарифе" in balance[0].value
+    assert "Проверьте тариф" not in balance[0].value

@@ -414,8 +414,10 @@ async def _auth_rows(client: LLMProvider, profile: ProviderProfile, tr: Translat
     if callable(balance):
         try:
             total = await balance()
-        except ProviderError as err:
-            rows.append(Row(tr.t("doctor.balance"), spoken_for(err, tr), False))
+        except ProviderError:
+            # 403 на `/balance` при живом токене и работающих /models и чате —
+            # это недоступность эндпоинта на тарифе, а не отказ в доступе (ADR-0025)
+            rows.append(Row(tr.t("doctor.balance"), tr.t("doctor.balance_unavailable"), False))
         else:
             if total is not None:
                 rows.append(Row(tr.t("doctor.balance"), tr.t("doctor.balance_value", n=total)))

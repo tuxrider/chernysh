@@ -322,6 +322,7 @@ MESSAGES: dict[str, str] = {
     "doctor.backend.unknown": "channel {name}",
     "doctor.balance": "Balance",
     "doctor.balance_value": "{n} tokens",
+    "doctor.balance_unavailable": "not served on this tariff; model access is unaffected",
     "doctor.base_url": "Address",
     "doctor.ca": "CA bundle",
     "doctor.ca_bundled": "shipped with the package",

@@ -34,7 +34,7 @@ jobs:
       - name: Установить uv
         uses: astral-sh/setup-uv@v5
         with:
-          enable-caching: true
+          enable-cache: true
 
       - name: Поднять окружение из uv.lock
         run: uv sync --frozen --extra web

@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from chernysh.core.provider import Delta, Finish, ToolCall, ToolCallEvent
+from chernysh.core.tools import ApprovalRequest
 from chernysh.frontends.cli import Chat
 from chernysh.i18n import translator
 from tests.helpers import run
@@ -168,22 +169,30 @@ def test_yes_makes_the_write_happen(tmp_path: Any) -> None:
     assert "Записал" in out.getvalue()
 
 
-def test_escape_answers_no(tmp_path: Any) -> None:
-    # Arrange: Esc на вопросе = «нет» (§9)
-    chat, _, out, reader = tool_chat(
-        tmp_path,
-        [tool_round("write_file", path="a.txt", content="x"), answer_round("Отказ")],
-        lines=["не важно"],
-        escape=PressedObserver(),
+def test_escape_at_the_question_answers_no(tmp_path: Any) -> None:
+    """§9: Escape на вопросе — «нет», и строку ввода читаем не обязаны.
+
+    Раньше проверка гоняла весь ход с «всегда нажатым» наблюдателем: на быстрой
+    машине цикл успевал ответить, на медленной — Escape сбивал ход целиком, и
+    вывод оказывался пустым (так и упало окно Windows в CI). Проверяется то, что
+    заявлено: поведение самого вопроса, без гонки со стримом.
+    """
+    # Arrange
+    chat, _, _, reader = tool_chat(
+        tmp_path, [tool_round("write_file", path="a.txt", content="x")], lines=["не важно"]
+    )
+    chat._observer = PressedObserver()
+    request = ApprovalRequest(
+        id="ap1", kind="write", title="Изменить файл a.txt", detail="добавлено 1 строка"
     )
 
     # Act
-    run(chat.handle("запиши"))
+    answer = chat._approve(request)
 
-    # Assert: спрашивать не пришлось — Escape сработал до чтения строки
+    # Assert: отказ, строку не читали, файла нет на диске
+    assert answer == "no"
     assert asked(reader) == 0
     assert not (tmp_path / "sandbox" / "a.txt").exists()
-    assert "Отказ" in out.getvalue()
 
 
 def test_unknown_answer_explains_and_asks_again(tmp_path: Any) -> None:

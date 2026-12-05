@@ -78,10 +78,25 @@ config_cmd = typer.Typer(no_args_is_help=True, help="Конфигурация и
 app.add_typer(config_cmd, name="config")
 
 
-@app.callback()
-def _utf8_output() -> None:
-    """Просить UTF-8 у консоли до любой команды (ТЗ §11)."""
+@app.callback(invoke_without_command=True)  # нужно для `--version` (§14)
+def _utf8_output(
+    show_version: bool = typer.Option(
+        False, "--version", help="Версия и выход — для дымовой проверки сборки (ТЗ §14)."
+    ),
+) -> None:
+    """Просить UTF-8 у консоли до любой команды (ТЗ §11).
+
+    `--version` повешен сюда, а не только на команду `version`: §14 пишет дымовую
+    проверку сборки как `--version`, и первый прогон CI упал именно на этом флаге
+    (`No such option: --version`). Ради него callback принимает и пустой вызов
+    (`invoke_without_command`): без него click требует подкоманду до того, как
+    увидит опцию. Голый запуск по-прежнему даёт usage от click — так же было и до
+    правки, проверки ниже это и фиксируют.
+    """
     _utf8_console()
+    if show_version:
+        _emit(__version__)
+        raise typer.Exit(EXIT_OK)
 
 
 def _utf8_console() -> None:

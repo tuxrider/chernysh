@@ -4,6 +4,10 @@
 # слой ещё не собран (docs/plan-f3.md, шаг 11). Вешать непроверенный job с
 # загрузкой Chromium на каждый пуш — значит получить красный CI без пользы.
 # Он приедет отдельным коммитом вместе с Playwright.
+#
+# `--frozen` везде:.lock уже зафиксирован шагом `uv sync`, а без него `uv run`
+# пересобирает окружение и рискует снять extra `web` — тесты окна тогда упадут на
+# импорте. `--extra web` нужен и pytest-у, и `chernysh web --help`.
 
 name: ci
 
@@ -36,23 +40,23 @@ jobs:
         run: uv sync --frozen --extra web
 
       - name: ruff check
-        run: uv run ruff check src tests scripts
+        run: uv run --frozen ruff check src tests scripts
 
       - name: ruff format
-        run: uv run ruff format --check src tests scripts
+        run: uv run --frozen ruff format --check src tests scripts
 
       - name: mypy (--strict для core, a11y, config, i18n)
-        run: uv run mypy
+        run: uv run --frozen --extra web mypy
 
       - name: pytest
-        run: uv run pytest -q
+        run: uv run --frozen --extra web pytest -q
 
       - name: золотые строки речи отдельно (§8.2 — пункт приёмки)
-        run: uv run pytest -q -m golden
+        run: uv run --frozen --extra web pytest -q -m golden
 
       - name: Дымовые запуск и справка (§11 — без рамок, UTF-8)
         run: |
-          uv run chernysh --version
-          uv run chernysh chat --help
-          uv run chernysh web --help
+          uv run --frozen chernysh --version
+          uv run --frozen chernysh chat --help
+          uv run --frozen --extra web chernysh web --help
         shell: bash

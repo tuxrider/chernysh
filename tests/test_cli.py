@@ -417,7 +417,19 @@ def test_chat_runs_and_later_phases_stay_honest(
     tui = runner.invoke(app, ["tui"])
     assert tui.exit_code == 64
     assert "фаза" in tui.stdout
-    assert (tmp_path / "appdata" / "Chernysh" / "data.db").is_file()
+    # путь платформенный: Windows — LOCALAPPDATA, Linux — XDG_DATA_HOME (§5)
+    assert data_db_path().is_file()
+
+
+def test_version_option_matches_the_command(runner: CliRunner) -> None:
+    """§14 пишет дымовую проверку как `--version` — раньше такого варианта не было."""
+    # Act
+    flag = runner.invoke(app, ["--version"])
+    command = runner.invoke(app, ["version"])
+
+    # Assert: оба пути дают версию и нулевой код
+    assert flag.exit_code == 0 and flag.stdout.strip() == __version__
+    assert command.exit_code == 0 and command.stdout.strip() == __version__
 
 
 def test_web_command_is_no_longer_a_phase_stub(runner: CliRunner) -> None:

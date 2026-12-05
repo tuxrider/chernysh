@@ -51,12 +51,32 @@ header[role="banner"] {
   padding: var(--gap);
 }
 
+header h1,
 header p {
   margin: 0;
+  font-size: inherit;
+}
+
+header h1 {
+  font-size: 1rem;
+  letter-spacing: 0.02em;
 }
 
 #conn {
   font-weight: 700;
+}
+
+/* Ссылки: цвет по умолчанию (#0000ee) на тёмной теме даёт контраст 2.23 — axe
+ * помечает это serious (§14 требует 0). Наследование от палитры обязательно, а
+ * `visited` тоже правим: иначе через историю просмотров контраст снова падает. */
+a,
+a:visited {
+  color: var(--accent);
+}
+
+#session-list a[aria-current="true"] {
+  font-weight: 700;
+  text-decoration: underline;
 }
 
 #profile {
@@ -180,6 +200,25 @@ button:hover {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Явная тема из конфига (`ui.theme`, §5): `high-contrast` включается сервером на
+ * теге `<html>`, а не ждёт системной настройки — незрячему пользователю она нужна
+ * независимо от того, что выбрано в Windows. `system` — наоборот, отдаёт выбор ОС.
+ */
+[data-theme="high-contrast"] {
+  --bg: #000000;
+  --fg: #ffffff;
+  --muted: #e0e0e0;
+  --line: #ffffff;
+  --accent: #75c8ff;
+  --error: #ffb3b3;
+}
+
+[data-theme="high-contrast"] #messages li,
+[data-theme="high-contrast"] #trace-list li,
+[data-theme="high-contrast"] #answer-list li {
+  border-color: #6b6b6b;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,9 +1,7 @@
 # Ворота из ТЗ §14: ruff, формат, mypy, pytest на обеих ОС + дымовой запуск CLI.
 #
-# axe-core (тоже §14) здесь сознательно нет: он требует браузер, а браузерный
-# слой ещё не собран (docs/plan-f3.md, шаг 11). Вешать непроверенный job с
-# загрузкой Chromium на каждый пуш — значит получить красный CI без пользы.
-# Он приедет отдельным коммитом вместе с Playwright.
+# axe-core — отдельным job'ом ниже: он требует живой браузер, поэтому не
+# смешивается с обычным прогоном (`-m browser`, docs/plan-f3.md шаг 11, ADR-0027).
 #
 # `--frozen` везде:.lock уже зафиксирован шагом `uv sync`, а без него `uv run`
 # пересобирает окружение и рискует снять extra `web` — тесты окна тогда упадут на
@@ -60,3 +58,28 @@ jobs:
           uv run --frozen chernysh chat --help
           uv run --frozen --extra web chernysh web --help
         shell: bash
+
+  # §14: axe-core — 0 critical/serious на живой странице. Берётся системный
+  # Chrome/Edge образа раннера (браузер не скачивается); если канала нет, тесты
+  # помечаются skip — их видно в выводе (`-rs`), и это повод починить образ, а не
+  # молча пройти job зелёным.
+  axe:
+    name: axe ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Окружение с браузерной группой
+        run: uv sync --frozen --extra web --group browser
+
+      - name: axe-core + клавиатура в браузере
+        run: uv run --frozen --group browser pytest -q -rs -m browser

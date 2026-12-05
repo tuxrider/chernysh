@@ -159,6 +159,17 @@ function trapFocus(event) {
   buttons[next].focus();
 }
 
+// --- история ----------------------------------------------------------------
+
+// Шаг 10 П‑1: после перезапуска окна история на месте. Рисуем её как обычные
+// `<li>` без озвучки: живые регионы на загрузке `off` (§10.3 п. 1), и экран
+// не должен зачитывать вчерашний диалог заново.
+function paintHistory(messages) {
+  els.messages.replaceChildren();
+  for (const row of messages || []) add(els.messages, row.content, row.role);
+}
+
+
 // --- сеть -------------------------------------------------------------------
 
 async function post(path, body) {
@@ -289,6 +300,9 @@ async function start() {
   document.querySelectorAll("button[value]").forEach((button) => {
     button.addEventListener("click", () => decide(button.textContent.trim()));
   });
+  // «Копировать всё» и «Объяснить» из §10.1 — без этой строки кнопки мёртвые
+  document.getElementById("copy").addEventListener("click", actions.copy);
+  document.getElementById("explain").addEventListener("click", actions.explain);
   document.querySelector(".layout").addEventListener("focusin", summarize);
 
   const source = new EventSource("/api/events");
@@ -301,6 +315,7 @@ async function start() {
 
   const sessions = await (await fetch("/api/sessions")).json();
   els.profile.textContent = sessions.current || "";
+  paintHistory(sessions.messages);
   for (const row of sessions.sessions || []) {
     const item = document.createElement("li");
     const link = document.createElement("a");
@@ -309,10 +324,10 @@ async function start() {
     if (row.current) link.setAttribute("aria-current", "true");
     link.addEventListener("click", async (event) => {
       event.preventDefault();
-      await post("/api/sessions/open", { id: row.id });
-      els.messages.replaceChildren();
+      const opened = await post("/api/sessions/open", { id: row.id });
       els.answer.replaceChildren();
       els.trace.replaceChildren();
+      paintHistory(opened.messages);
     });
     item.appendChild(link);
     els.sessions.appendChild(item);

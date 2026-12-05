@@ -29,6 +29,10 @@ speech = ["comtypes>=1.4; sys_platform == 'win32'"]
 chernysh = "chernysh.__main__:main"
 
 [dependency-groups]
+browser = [
+    "axe-playwright-python>=0.1.7",
+    "playwright>=1.49",
+]
 dev = [
     "pytest>=8.2",
     "ruff>=0.6",
@@ -99,8 +103,11 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
-addopts = ["-ra", "--tb=short", "--strict-markers"]
+# `browser` исключён по умолчанию: обычный прогон не должен зависеть от
+# установленного браузера (§14); отдельный job включает его через `-m browser`.
+addopts = ["-ra", "--tb=short", "--strict-markers", "-m", "not browser"]
 markers = [
+    "browser: живой браузер (Playwright) + axe-core — требует Chrome/Edge (§14)",
     "contract: одинаковый сценарий на двух фейковых провайдерах (ТЗ §14)",
     "golden: буквальное сравнение озвученных строк (ТЗ §8.2)",
     "network: требует реальной сети, в CI выключен",

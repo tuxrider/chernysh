@@ -40,7 +40,8 @@ uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 859 тестов зелёные, ~32 с
+uv run pytest -q          # 864 теста зелёные, ~32 с (браузерные — отдельно)
+uv run --group browser pytest -q -m browser   # axe + клавиши, нужен Chrome/Edge
 uv run chernysh doctor
 ```
 
@@ -73,8 +74,9 @@ uv run chernysh doctor
 — run 47518027350 (2026-12-05). Что он поймал и чего не видел локальный запуск:
 `mypy` на Linux не знает `winreg`; `typer` при `GITHUB_ACTIONS` принудительно
 включает терминал, и справка теряла имена опций (ADR-0026); тест Escape проигрывал
-гонку со стримом на медленной машине. axe-core в CI ещё не подключён — ждёт
-браузерный слой (`docs/plan-f3.md`, шаг 11).
+гонку со стримом на медленной машине. job `axe` подключён (матрица ubuntu+windows,
+браузерная группа зависимостей, ADR-0027); axe нашёл и заставил починить контраст
+ссылок в high-contrast теме.
 
 ## Публикация
 

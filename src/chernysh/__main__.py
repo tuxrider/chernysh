@@ -59,6 +59,16 @@ from .core.session import Sessions
 from .frontends.cli import plain, quiet_color_env
 from .i18n import Translator, translator
 
+# typer намеренно считает CI «терминалом» (`FORCE_TERMINAL = True` при
+# `GITHUB_ACTIONS`/`FORCE_COLOR`/`PY_COLORS`): в не-TTY выводе включается цвет, а
+# таблица справки сжимается до 80 колонок и теряет имена опций. Для нас это два
+# нарушения сразу: §11 обещает плоский вывод, и проверка текста `--help`
+# превращается в проверку ширины. Возвращаем автоопределение.
+with contextlib.suppress(ImportError, AttributeError):
+    from typer import rich_utils as _typer_rich
+
+    _typer_rich.FORCE_TERMINAL = None
+
 app = typer.Typer(
     add_completion=False,
     no_args_is_help=True,

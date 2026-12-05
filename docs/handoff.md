@@ -40,7 +40,7 @@ uv sync --frozen
 uv run ruff check src tests scripts
 uv run ruff format --check src tests scripts
 uv run mypy
-uv run pytest -q          # 858 тестов зелёные, ~32 с
+uv run pytest -q          # 859 тестов зелёные, ~32 с
 uv run chernysh doctor
 ```
 
@@ -65,6 +65,16 @@ uv run chernysh doctor
 
 Отправлено в SourceCraft: Ф0…Ф2 до `09060fc` — это **старая** история, до
 переписи и до `web_fetch`; актуальное состояние — в GitHub (см. «Публикация»).
+
+## CI
+
+`.github/workflows/ci.yml` — матрица ubuntu/windows: ruff, формат, mypy, pytest,
+`-m golden`, дымовые `--version`/`chat --help`/`web --help`. Первый зелёный прогон
+— run 47518027350 (2026-12-05). Что он поймал и чего не видел локальный запуск:
+`mypy` на Linux не знает `winreg`; `typer` при `GITHUB_ACTIONS` принудительно
+включает терминал, и справка теряла имена опций (ADR-0026); тест Escape проигрывал
+гонку со стримом на медленной машине. axe-core в CI ещё не подключён — ждёт
+браузерный слой (`docs/plan-f3.md`, шаг 11).
 
 ## Публикация
 

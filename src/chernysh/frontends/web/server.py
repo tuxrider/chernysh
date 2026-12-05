@@ -24,7 +24,7 @@ from typing import Any
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -85,6 +85,27 @@ PANES: tuple[tuple[str, str], ...] = (
 
 class MissingWebExtra(RuntimeError):
     """Не поставлен extra `web`: окно не поднять, но CLI живёт (§5, §17.6)."""
+
+
+def page_html(app: WebApp) -> str:
+    """Страница с темой, масштабом и языком из конфига (§10.3 п. 10, §17.5).
+
+    `index.html` остаётся статическим файлом — сборщик не нужен (§10.1); сервер
+    подставляет только три значения в тег `<html>`: `lang` (от него зависит,
+    каким голосом скринридер читает текст), `data-theme` (`ui.theme`) и
+    `--font-scale` (`ui.font_scale`). Другого места, где конфиг влиял бы на
+    разметку, нет.
+    """
+    ui = getattr(getattr(app, "settings", None), "ui", None)
+    lang = str(getattr(ui, "locale", "ru") or "ru")
+    theme = str(getattr(ui, "theme", "high-contrast") or "high-contrast")
+    scale = float(getattr(ui, "font_scale", 1.0) or 1.0)
+    raw = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return raw.replace(
+        '<html lang="ru">',
+        f'<html lang="{lang}" data-theme="{theme}" style="--font-scale: {scale:g}">',
+        1,
+    )
 
 
 def sse_frame(event: Event) -> str:
@@ -165,10 +186,13 @@ class WebApp:
         tr: Translator,
         session_id: str = "",
         approval_timeout_s: int = APPROVAL_TIMEOUT_S,
+        settings: Settings | None = None,
     ) -> None:
         self.agent = agent
         self.sessions = sessions
         self.tr = tr
+        #: конфиг нужен окну только для темы, масштаба и `lang` (§10.3 п. 10)
+        self.settings = settings
         self.dialog = session_id or sessions.create(tr.t("pane.dialog"))
         self.approval_timeout_s = approval_timeout_s
         self._approvals: queue.Queue[str] = queue.Queue()
@@ -215,6 +239,7 @@ class WebApp:
             sessions=store,
             tr=tr,
             session_id=session,
+            settings=conf,
         )
         if tools:
             app.attach_tools(sandbox=sandbox, approve=approve or conf.agent.approve)
@@ -430,10 +455,13 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
     уже собранный агент с профильными настройками.
     """
     translator = tr or app.tr
-    index = STATIC_DIR / "index.html"
 
     async def root(_: Any) -> Response:
-        return FileResponse(index, headers={"Cache-Control": "no-store"})
+        return Response(
+            page_html(app),
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def keys(_: Any) -> Response:
         return JSONResponse(keys_document(translator))
@@ -441,7 +469,16 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
     async def sessions_list(_: Any) -> Response:
         rows = await asyncio.to_thread(app.dialog_list)
         summary = await asyncio.to_thread(app.sessions_summary)
-        return JSONResponse({"sessions": rows, "current": app.dialog, "summary": summary})
+        return JSONResponse(
+            {
+                "sessions": rows,
+                "current": app.dialog,
+                "summary": summary,
+                # история текущего диалога идёт сюда же: перезагрузка окна должна
+                # показать её без отдельного маршрута (шаг 10 П‑1)
+                "messages": await asyncio.to_thread(app.entries),
+            }
+        )
 
     async def open_session(request: Any) -> Response:
         body = await request.json()
@@ -539,6 +576,7 @@ __all__ = [
     "WebApp",
     "create_app",
     "keys_document",
+    "page_html",
     "serve",
     "sse_frame",
 ]

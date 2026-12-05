@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -22,7 +23,13 @@ from chernysh.core.agent import Agent
 from chernysh.core.events import Event
 from chernysh.core.provider import Delta, Finish, utc_now
 from chernysh.core.session import Sessions
-from chernysh.frontends.web import WebApp, create_app, keys_document, sse_frame
+from chernysh.frontends.web import (
+    WebApp,
+    create_app,
+    keys_document,
+    page_html,
+    sse_frame,
+)
 from chernysh.i18n import translator
 from tests.helpers import run
 from tests.test_agent import StubProvider, _StubRegistry
@@ -382,3 +389,75 @@ def test_js_actions_exist_in_the_shared_keymap() -> None:
     # Assert
     assert used, "блок действий пуст"
     assert used <= known, sorted(used - known)
+
+
+# --- конфиг в разметке и целостность клиента (§10.3 п. 10, §17.7) --------------
+
+
+def test_page_carries_theme_scale_and_language(tmp_path: Path) -> None:
+    # Arrange: конфиг с явным масштабом и языком (§5)
+    app, _ = make_app(tmp_path)
+    app.settings = SimpleNamespace(  # type: ignore[assignment]
+        ui=SimpleNamespace(locale="en", theme="system", font_scale=1.5)
+    )
+
+    # Act
+    html = page_html(app)
+
+    # Assert: три значения, которые сервер имеет право подставить (§10.3 п. 10)
+    assert '<html lang="en" data-theme="system" style="--font-scale: 1.5">' in html
+
+
+def test_page_defaults_to_high_contrast_and_russian(tmp_path: Path) -> None:
+    # Arrange: конфиг отсутствует — окно не должно оставаться без темы
+    app, _ = make_app(tmp_path)
+    app.settings = None  # type: ignore[assignment]
+
+    # Act / Assert
+    assert '<html lang="ru" data-theme="high-contrast" style="--font-scale: 1">' in page_html(app)
+
+
+def test_no_dead_buttons_in_the_page() -> None:
+    """Кнопка без обработчика — это обещание, которое интерфейс не выполняет."""
+    # Arrange
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    ids = set(re.findall(r'<button[^>]*id="([^"]+)"', html))
+
+    # Act / Assert: кнопка подтверждения обрабатывается вместе (value + ловушка),
+    # остальные — по идентификатору или через действие §9
+    assert ids, "в странице нет кнопок"
+    for ident in ids:
+        assert ident in script or ident.startswith("approval-"), ident
+
+
+def test_no_dangling_element_lookups() -> None:
+    """`getElementById` обязан находить элемент: иначе клиент падает на старте."""
+    # Arrange
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+
+    # Act
+    wanted = set(re.findall(r'getElementById\("([^"]+)"\)', script))
+
+    # Assert
+    missing = {name for name in wanted if f'id="{name}"' not in html}
+    assert not missing, missing
+
+
+def test_sessions_route_carries_the_current_history(tmp_path: Path) -> None:
+    # Arrange: в диалоге уже есть реплика (§6.3)
+    app, _ = make_app(tmp_path)
+    app.sessions.append(app.dialog, "user", "что было раньше")
+
+    async def go() -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            return (await client.get("/api/sessions")).json()
+
+    # Act
+    data = run(go())
+
+    # Assert: перезагрузка окна показывает историю (шаг 10 П‑1)
+    assert [row["content"] for row in data["messages"]] == ["что было раньше"]

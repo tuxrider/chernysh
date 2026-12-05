@@ -14,6 +14,7 @@ from .server import (
     WebApp,
     create_app,
     keys_document,
+    page_html,
     serve,
     sse_frame,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "WebApp",
     "create_app",
     "keys_document",
+    "page_html",
     "serve",
     "sse_frame",
 ]

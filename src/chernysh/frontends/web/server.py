@@ -68,6 +68,9 @@ DECISIONS: dict[str, str] = {
 }
 
 
+#: форматы выгрузки §6.3 — те же, что умеет `core/export.py`
+FORMATS = frozenset({"md", "txt", "html"})
+
 #: как часто молчаливый SSE греется комментарием (§10.1, §18)
 KEEPALIVE_S = 15.0
 
@@ -330,6 +333,60 @@ class WebApp:
         )
         return pane_summary("trace", tr, steps=steps, errors=errors)
 
+    def sessions_summary(self) -> str:
+        """Сводка панели «Диалоги» для `#announcer` (§10.3 п. 6, §17.5)."""
+        rows = self.sessions.dialogs(limit=50)
+        return self.tr.t(
+            "speech.panel_summary",
+            pane=self.tr.t("pane.sessions"),
+            summary=self.tr.count("unit.entry", len(rows)),
+        )
+
+    def status(self) -> dict[str, Any]:
+        """Шапка окна (§10.1: модель · токены · баланс · состояние).
+
+        Профиль и модель — из конфига, токены — из последнего события `usage`,
+        состояние — из последнего `status`. Баланс на тарифе PERS не отдаётся
+        (ADR-0025), поэтому поле всегда ``None``: интерфейс говорит «нет данных»,
+        а не спрашивает эндпоинт на каждый опрос и не врёт про тариф.
+        """
+        settings = getattr(self.agent.registry, "settings", None)
+        events = self.agent.bus.history()
+        usage = next((event for event in reversed(events) if event.type == "usage"), None)
+        state = next((event for event in reversed(events) if event.type == "status"), None)
+        profile = settings.active_name() if settings is not None else ""
+        model = ""
+        if settings is not None:
+            with contextlib.suppress(Exception):
+                model = settings.profile(profile).model
+        payload = state.payload if state is not None else None
+        dialog_rows = self.sessions.entries(self.dialog)
+        return {
+            "profile": profile,
+            "model": model,
+            "session": self.dialog,
+            "tokens": dict(usage.payload) if usage is not None else {},
+            "state": str((payload or {}).get("state", "idle")),
+            "balance": None,
+            # строка та же, что печатает `/status` в line-mode (§9, §17.5)
+            "spoken": " ".join(
+                (
+                    self.tr.t("chat.status_provider", name=profile, model=model),
+                    self.tr.t("chat.status_dialog", id=self.dialog, n=len(dialog_rows)),
+                )
+            ),
+        }
+
+    def export(self, fmt: str = "md", session_id: str = "") -> str:
+        """Выгрузка диалога (§6.3) — тот же код, что в CLI, с маскировкой секретов."""
+        kind = fmt if fmt in FORMATS else "md"
+        return self.sessions.export(session_id or self.dialog, kind)  # type: ignore[arg-type]
+
+    def new_dialog(self) -> str:
+        """Начать новый диалог (`Ctrl+N`, §9) и переключиться на него."""
+        self.dialog = self.sessions.create(self.tr.t("pane.dialog"))
+        return self.dialog
+
     # --- SSE -----------------------------------------------------------------
 
     async def stream(
@@ -383,7 +440,8 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
 
     async def sessions_list(_: Any) -> Response:
         rows = await asyncio.to_thread(app.dialog_list)
-        return JSONResponse({"sessions": rows, "current": app.dialog})
+        summary = await asyncio.to_thread(app.sessions_summary)
+        return JSONResponse({"sessions": rows, "current": app.dialog, "summary": summary})
 
     async def open_session(request: Any) -> Response:
         body = await request.json()
@@ -416,6 +474,24 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
         spoken = await asyncio.to_thread(app.summary, pane)
         return JSONResponse({"pane": pane, "spoken": spoken})
 
+    async def status(_: Any) -> Response:
+        return JSONResponse(await asyncio.to_thread(app.status))
+
+    async def export(request: Any) -> Response:
+        fmt = request.query_params.get("fmt", "md")
+        fmt = fmt if fmt in FORMATS else "md"
+        body = await asyncio.to_thread(app.export, fmt)
+        media = {"html": "text/html", "txt": "text/plain"}.get(fmt, "text/markdown")
+        return Response(
+            body,
+            media_type=f"{media}; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="chernysh-{app.dialog}.{fmt}"'},
+        )
+
+    async def new_dialog(_: Any) -> Response:
+        sid = await asyncio.to_thread(app.new_dialog)
+        return JSONResponse({"current": sid})
+
     async def events(request: Request) -> Response:
         return StreamingResponse(
             app.stream(disconnected=request.is_disconnected),
@@ -432,6 +508,9 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
         Route("/api/decision", post_decision, methods=["POST"]),
         Route("/api/stop", post_stop, methods=["POST"]),
         Route("/api/summary", summary),
+        Route("/api/status", status),
+        Route("/api/export", export),
+        Route("/api/sessions/new", new_dialog, methods=["POST"]),
         Route("/api/events", events),
         Mount("/static", StaticFiles(directory=STATIC_DIR), name="static"),
     ]

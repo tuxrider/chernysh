@@ -209,6 +209,7 @@ const actions = {
   "speech-source": () => {
     live = SOURCE_CYCLE[(SOURCE_CYCLE.indexOf(live) + 1) % SOURCE_CYCLE.length];
     applyLive();
+    say(live === "off" ? "Озвучка выключена" : `Говорит панель: ${live}`);
   },
   "next-pane": () => focusPane(1),
   "prev-pane": () => focusPane(-1),
@@ -218,6 +219,30 @@ const actions = {
   "pane-answer": () => focusPaneById("answer"),
   copy: () => navigator.clipboard?.writeText(els.answer.textContent || ""),
   explain: () => post("/api/message", { text: "Объясни" }),
+  // §9: статус, сохранение и новый диалог живут на сервере — браузер их не считает
+  status: async () => {
+    const data = await (await fetch("/api/status")).json();
+    say(data.spoken || "");
+  },
+  save: async () => {
+    const response = await fetch("/api/export?fmt=txt");
+    const blob = await response.blob();
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "chernysh.txt";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  },
+  "new-dialog": async () => {
+    await post("/api/sessions/new", {});
+    els.messages.replaceChildren();
+    els.answer.replaceChildren();
+    els.trace.replaceChildren();
+  },
+  sessions: async () => {
+    const data = await (await fetch("/api/sessions")).json();
+    say(data.summary || "");
+  },
 };
 
 function focusPane(step) {

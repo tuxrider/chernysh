@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -301,3 +302,83 @@ def test_sse_frame_shape() -> None:
     assert head.startswith("event: sentence\nid: 7\n")
     assert json.loads(data)["text"] == "Первое предложение."
     assert frame.endswith("\n\n")
+
+
+# --- статус, выгрузка, новый диалог (§9, §6.3) --------------------------------
+
+
+def test_status_reports_profile_model_and_state(tmp_path: Path) -> None:
+    # Act
+    data = with_client(tmp_path, lambda client: _json(client, "/api/status"))
+
+    # Assert: баланс на этом тарифе недоступен — поле есть, но пустое (ADR-0025)
+    required = {"profile", "model", "session", "state", "tokens", "balance", "spoken"}
+    assert required <= set(data)
+    assert data["balance"] is None
+    assert "модель" in data["spoken"].lower() or "model" in data["spoken"].lower()
+
+
+def test_export_route_serves_the_dialog_text(tmp_path: Path) -> None:
+    # Arrange
+    app, _ = make_app(tmp_path)
+    app.sessions.append(app.dialog, "user", "проверка выгрузки")
+
+    async def go() -> tuple[int, str, str]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            response = await client.get("/api/export", params={"fmt": "txt"})
+            return (
+                response.status_code,
+                response.text,
+                response.headers.get("content-disposition", ""),
+            )
+
+    # Act
+    status, body, disposition = run(go())
+
+    # Assert: тот же экспорт, что в CLI, и имя файла для сохранения (§6.3, шаг 9 П‑1)
+    assert status == 200
+    assert "проверка выгрузки" in body
+    assert disposition.endswith(f'filename="chernysh-{app.dialog}.txt"')
+
+
+def test_unknown_export_format_falls_back_to_markdown(tmp_path: Path) -> None:
+    # Act
+    app, _ = make_app(tmp_path)
+
+    # Assert: «exe» не превращается в путь и не ломает ответ (§17.3)
+    assert app.export("exe") == app.export("md")
+
+
+def test_new_dialog_route_switches_the_current_one(tmp_path: Path) -> None:
+    # Arrange
+    app, _ = make_app(tmp_path)
+    before = app.dialog
+
+    async def go() -> str:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            return (await client.post("/api/sessions/new")).json()["current"]
+
+    # Act
+    after = run(go())
+
+    # Assert
+    assert after and after != before and app.dialog == after
+
+
+def test_js_actions_exist_in_the_shared_keymap() -> None:
+    """Браузер не имеет права выдумывать действие: только то, что есть в §9."""
+    # Arrange
+    script = (STATIC / "app.js").read_text(encoding="utf-8")
+    known = {item["action"] for item in keys_document(translator(RU))["actions"]}
+
+    # Act: имена ключей блока `const actions = { … }`
+    block = script.split("const actions = {", 1)[1].split("\n};", 1)[0]
+    used = set(re.findall(r'^\s*"?([a-z][a-z-]*)"?\s*:', block, re.M))
+
+    # Assert
+    assert used, "блок действий пуст"
+    assert used <= known, sorted(used - known)

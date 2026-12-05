@@ -21,10 +21,13 @@
 на каждом редиректе (ADR-0016).
 Рукописная приёмка П‑1: шаги 6.1–6.7 приняты на Windows 11 + NVDA, остаются 7 и 9
 и Linux + Orca — `docs/acceptance-p1-f2.md`.
-Фаза **Ф3 — web GUI** (ТЗ §10) начата: `chernysh web` поднимает окно на
+Фаза **Ф3 — web GUI** (ТЗ §10) идёт: `chernysh web` поднимает окно на
 `starlette`+`uvicorn` (extra `web`), четыре панели из §10.2, события §3 приходят
-по SSE, карта клавиш отдаётся из единого источника (`/api/keys`). Статус шагов —
-[docs/plan-f3.md](docs/plan-f3.md).
+по SSE, карта клавиш отдаётся из единого источника (`/api/keys`), выгрузка и
+статус — с сервера. Маршруты, «событие → разметка» и ограничения тарифа —
+[docs/web.md](docs/web.md); статус шагов — [docs/plan-f3.md](docs/plan-f3.md).
+CI-ворота (§14) — [.github/workflows/ci.yml](.github/workflows/ci.yml):
+ruff, формат, mypy, pytest, golden на Ubuntu и Windows; axe — следующим шагом.
 Дальше по Ф3: подтверждения и клавиши в браузере, axe/Playwright, CI. Ф4 — ход
 работы и TUI.
 Состояние машины, ворота, как возобновить сессию pi и что осталось —

@@ -1,0 +1,58 @@
+# Ворота из ТЗ §14: ruff, формат, mypy, pytest на обеих ОС + дымовой запуск CLI.
+#
+# axe-core (тоже §14) здесь сознательно нет: он требует браузер, а браузерный
+# слой ещё не собран (docs/plan-f3.md, шаг 11). Вешать непроверенный job с
+# загрузкой Chromium на каждый пуш — значит получить красный CI без пользы.
+# Он приедет отдельным коммитом вместе с Playwright.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-caching: true
+
+      - name: Поднять окружение из uv.lock
+        run: uv sync --frozen --extra web
+
+      - name: ruff check
+        run: uv run ruff check src tests scripts
+
+      - name: ruff format
+        run: uv run ruff format --check src tests scripts
+
+      - name: mypy (--strict для core, a11y, config, i18n)
+        run: uv run mypy
+
+      - name: pytest
+        run: uv run pytest -q
+
+      - name: золотые строки речи отдельно (§8.2 — пункт приёмки)
+        run: uv run pytest -q -m golden
+
+      - name: Дымовые запуск и справка (§11 — без рамок, UTF-8)
+        run: |
+          uv run chernysh --version
+          uv run chernysh chat --help
+          uv run chernysh web --help
+        shell: bash

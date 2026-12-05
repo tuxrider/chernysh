@@ -12,9 +12,11 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -154,3 +156,24 @@ def test_axe_reports_no_critical_or_serious(server: str, browser_channel: str) -
     finally:
         page.close()
         playwright.stop()
+
+
+def test_every_mapped_key_has_a_handler() -> None:
+    """Каждая клавиша §9 обязана что-то делать в окне — иначе карта врёт.
+
+    Обратная проверка к тесту из `test_web_server.py` (там — что клиент не
+    выдумывает действий). Разрыв допустим ровно один и только явный: палитра
+    `Ctrl+P` ещё не сделана, она в плане Ф3 следующим шагом.
+    """
+    # Arrange
+    script = Path("src/chernysh/frontends/web/static/app.js").read_text(encoding="utf-8")
+    block = script.split("const actions = {", 1)[1].split("\n};", 1)[0]
+    handled = set(re.findall(r'^\s*"?([a-z][a-z-]+)"?\s*:', block, re.M))
+    from chernysh.frontends.web import keys_document
+    from chernysh.i18n import translator
+
+    mapped = {item["action"] for item in keys_document(translator("ru"))["actions"]}
+    pending = {"palette"}
+
+    # Act / Assert
+    assert mapped - handled == pending, sorted(mapped - handled)

@@ -30,6 +30,11 @@ let keys = {}; // строка клавиши → действие
 let live = "answer"; // панель-источник озвучки (§10.3 п. 1)
 let approvalOpen = false;
 let lastFocus = null;
+let ui = {};                // строки интерфейса приходят с сервера (§17.5)
+let lastPrompt = "";        // F2: повторить последний вопрос (§9)
+let lastSentences = [];     // F2 без повтора в панели: говорим, а не дублируем <li>
+let choosing = false;       // F4 открыт — цифры выбирают профиль, а не печатают
+let providers = [];         // список для выбора: имена приходят с сервера (§17.5)
 
 // --- разметка ---------------------------------------------------------------
 
@@ -79,6 +84,7 @@ const onEvent = {
     if (state === "connecting" || state === "generating") els.answerPane.setAttribute("aria-busy", "true");
   },
   sentence(event) {
+    lastSentences.push(event.text || "");
     add(els.answer, event.text || "");
   },
   trace(event) {
@@ -185,6 +191,7 @@ async function send() {
   const text = els.prompt.value.trim();
   if (!text) return;
   els.prompt.value = "";
+  lastPrompt = text;
   add(els.messages, text, "user");
   await post("/api/message", { text });
 }
@@ -209,8 +216,10 @@ async function loadKeys() {
   for (const item of data.actions || []) {
     for (const key of item.keys || []) keys[key] = item.action;
   }
+  ui = data.ui || {};
   const hint = (data.actions || []).find((item) => item.action === "send");
-  if (hint) document.getElementById("hint").textContent = `${hint.hint}. Остановить — Escape.`;
+  const stop = (data.actions || []).find((item) => item.action === "stop");
+  if (hint) document.getElementById("hint").textContent = `${hint.hint}. ${stop ? stop.hint : ""}`.trim();
   return data;
 }
 
@@ -254,6 +263,31 @@ const actions = {
     const data = await (await fetch("/api/sessions")).json();
     say(data.summary || "");
   },
+  // F1: справка той же картой, что и в терминале (§9, §11)
+  help: async () => {
+    const data = await (await fetch("/api/help")).json();
+    (data.lines || []).forEach((line) => add(els.messages, line, "help"));
+    say((data.lines || [])[0] || "");
+  },
+  // F2: повтор последнего вопроса — панель не мутируем (§10.3 п. 3)
+  repeat: () => {
+    const last = lastSentences[lastSentences.length - 1];
+    if (!last && !lastPrompt) return say(ui.nothing_to_repeat || "");
+    say(last || lastPrompt);
+  },
+  // F4: список профилей, выбор цифрой; смена без перезапуска (шаг 13 П-1)
+  providers: async () => {
+    const data = await (await fetch("/api/providers")).json();
+    choosing = true;
+    providers = data.providers || [];
+    const list = (data.providers || []).map((p, i) => `${i + 1}: ${p.name}`).join(", ");
+    say(`${data.spoken} ${ui.choose_provider || ""} ${list}`);
+  },
+  // F8: кратко → обычно → подробно (§9); карточки шагов звучат только на detailed
+  verbosity: async () => {
+    const data = await post("/api/verbosity", {});
+    say(data.spoken || "");
+  },
 };
 
 function focusPane(step) {
@@ -293,7 +327,19 @@ async function start() {
       }
     }
     const action = keys[normalize(event)];
+    // Пока открыт список профилей, цифра выбирает его, а не печатается в поле
+    if (choosing && /^[0-9]$/.test(event.key)) {
+      const picked = providers[Number(event.key) - 1];
+      if (picked) {
+        event.preventDefault();
+        choosing = false;
+        post("/api/providers", { name: picked.name }).then((data) => say(data.spoken || ""));
+        return;
+      }
+    }
     if (!action) return;
+    // Функциональные клавиши и Ctrl/Alt-сочетания с набором текста не сталкиваются,
+    // поэтому поле ввода не special-case: `Ctrl+Enter` должен работать из него (§9)
     event.preventDefault();
     (actions[action] || (() => {}))();
   });

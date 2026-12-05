@@ -30,7 +30,7 @@ from starlette.staticfiles import StaticFiles
 
 from ...a11y.announce import pane_summary
 from ...a11y.chunker import Chunker
-from ...a11y.keys import Action, commands, hint, keys_for
+from ...a11y.keys import Action, commands, help_lines, hint, keys_for
 from ...config import Settings, data_db_path, load_settings
 from ...core.agent import Agent
 from ...core.capabilities import SettingCache
@@ -142,6 +142,12 @@ def keys_document(tr: Translator) -> dict[str, Any]:
     ]
     return {
         "surface": "web",
+        # единственные строки, которые знает клиент: подсказки и отказы; своих
+        # литералов в JS нет — иначе en-локаль молча говорила бы по-русски (§17.5)
+        "ui": {
+            "nothing_to_repeat": tr.t("chat.nothing_to_repeat"),
+            "choose_provider": tr.t("chat.choose_provider"),
+        },
         "actions": actions,
         "panes": [
             {"id": ident, "label": tr.t(key), "hotkey": _pane_key(ident, tr)}
@@ -199,6 +205,9 @@ class WebApp:
         self._task: asyncio.Task[Any] | None = None
         self._sender: asyncio.Task[None] | None = None
         self._cancel_requested = False
+        #: «кратко → обычно → подробно» для `F8` (§9): карточки инструментов
+        #: звучат только на `detailed` (§10.4)
+        self.verbosity = str(getattr(getattr(settings, "speech", None), "verbosity", "normal"))
         #: рантайм инструментов (§7); ``None`` — окно без них
         self.runtime: ToolRuntime | None = None
 
@@ -367,6 +376,56 @@ class WebApp:
             summary=self.tr.count("unit.entry", len(rows)),
         )
 
+    def provider_list(self) -> dict[str, Any]:
+        """Профили и активный — `F4` без перезапуска (§5, §9, шаг 13 П‑1)."""
+        registry = self.agent.registry
+        settings = getattr(registry, "settings", None)
+        providers = dict(getattr(settings, "providers", {})) if settings is not None else {}
+        raw = getattr(registry, "active_name", "")
+        active = str(raw() if callable(raw) else raw)
+        rows = [
+            {"name": name, "kind": profile.kind, "model": profile.model}
+            for name, profile in providers.items()
+        ]
+        model = providers[active].model if active in providers else ""
+        return {
+            "active": active,
+            "providers": rows,
+            # та же фраза, что печатает `/provider X` в line-mode (§17.5)
+            "spoken": self.tr.t("chat.provider_now", name=active, model=model),
+        }
+
+    def select_provider(self, name: str) -> dict[str, Any]:
+        """Сменить профиль — тот же путь, что `/provider` в CLI (§9).
+
+        Неизвестное имя возвращает отказ фразой, а не исключением: в окне список
+        выбирает человек, и молча оставить его на старом профиле значит соврать
+        (§17.6).
+        """
+        registry = self.agent.registry
+        settings = getattr(registry, "settings", None)
+        known = list(getattr(settings, "providers", {})) if settings is not None else []
+        if not known:
+            return {"error": "unknown", "spoken": self.tr.t("chat.no_profile", name=name)}
+        if name not in known:
+            return {"error": "unknown", "spoken": self.tr.t("chat.no_profile", name=name)}
+        if settings is not None:
+            settings.provider.active = name
+        registry.select(name)
+        return self.provider_list()
+
+    def help_lines(self) -> list[str]:
+        """Строки `F1` — те же, что печатает и озвучивает CLI (§9, §11)."""
+        return list(help_lines("web", self.tr))
+
+    def cycle_verbosity(self) -> dict[str, Any]:
+        """`F8`: кратко → обычно → подробно (§9); фраза приходит с сервера."""
+        order = ["brief", "normal", "detailed"]
+        current = str(getattr(self, "verbosity", "normal") or "normal")
+        wanted = order[(order.index(current) + 1) % len(order)] if current in order else "normal"
+        self.verbosity = wanted
+        return {"mode": wanted, "spoken": self.tr.t("chat.verbosity_now", mode=wanted)}
+
     def status(self) -> dict[str, Any]:
         """Шапка окна (§10.1: модель · токены · баланс · состояние).
 
@@ -529,6 +588,19 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
         sid = await asyncio.to_thread(app.new_dialog)
         return JSONResponse({"current": sid})
 
+    async def providers(request: Request) -> Response:
+        if request.method == "POST":
+            body = await request.json()
+            result = await asyncio.to_thread(app.select_provider, str(body.get("name", "")))
+            return JSONResponse(result, status_code=404 if result.get("error") else 200)
+        return JSONResponse(await asyncio.to_thread(app.provider_list))
+
+    async def help_page(_: Any) -> Response:
+        return JSONResponse({"lines": await asyncio.to_thread(app.help_lines)})
+
+    async def verbosity(_: Any) -> Response:
+        return JSONResponse(await asyncio.to_thread(app.cycle_verbosity))
+
     async def events(request: Request) -> Response:
         return StreamingResponse(
             app.stream(disconnected=request.is_disconnected),
@@ -545,6 +617,9 @@ def create_app(app: WebApp, *, tr: Translator | None = None) -> Starlette:
         Route("/api/decision", post_decision, methods=["POST"]),
         Route("/api/stop", post_stop, methods=["POST"]),
         Route("/api/summary", summary),
+        Route("/api/providers", providers, methods=["GET", "POST"]),
+        Route("/api/help", help_page),
+        Route("/api/verbosity", verbosity, methods=["POST"]),
         Route("/api/status", status),
         Route("/api/export", export),
         Route("/api/sessions/new", new_dialog, methods=["POST"]),

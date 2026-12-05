@@ -13,15 +13,18 @@ import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import httpx
 import pytest
 
+from chernysh.a11y.keys import help_lines
+from chernysh.config import ProviderProfile, Settings
 from chernysh.core.agent import Agent
 from chernysh.core.events import Event
 from chernysh.core.provider import Delta, Finish, utc_now
+from chernysh.core.registry import ProviderRegistry
 from chernysh.core.session import Sessions
 from chernysh.frontends.web import (
     WebApp,
@@ -461,3 +464,105 @@ def test_sessions_route_carries_the_current_history(tmp_path: Path) -> None:
 
     # Assert: перезагрузка окна показывает историю (шаг 10 П‑1)
     assert [row["content"] for row in data["messages"]] == ["что было раньше"]
+
+
+# --- F1, F2, F4, F8 в окне (§9, шаг 13 П‑1) -----------------------------------
+
+
+def two_profile_app(tmp_path: Path) -> WebApp:
+    """Окно на реальном реестре с двумя профилями: смена проверяется без сети."""
+    conf = Settings(
+        provider=cast(Any, {"active": "gigachat"}),
+        providers={
+            "gigachat": ProviderProfile(kind="gigachat", model="GigaChat-2"),
+            "local": ProviderProfile(kind="openai", model="m", base_url="http://127.0.0.1:9/v1"),
+        },
+        ui=cast(Any, {"locale": "ru"}),
+    )
+    store = Sessions(tmp_path / "data.db")
+    registry = ProviderRegistry(conf)
+    agent = Agent(store, registry, tr=translator(RU))
+    return WebApp(agent=agent, sessions=store, tr=translator(RU), settings=conf)
+
+
+def test_providers_route_lists_and_switches(tmp_path: Path) -> None:
+    # Arrange
+    app = two_profile_app(tmp_path)
+
+    async def go() -> tuple[dict[str, Any], dict[str, Any]]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            listed = (await client.get("/api/providers")).json()
+            picked = (await client.post("/api/providers", json={"name": "local"})).json()
+            return listed, picked
+
+    # Act
+    listed, picked = run(go())
+
+    # Assert: имена и модели приходят, смена работает без перезапуска (§5, §13 шаг 13)
+    assert [row["name"] for row in listed["providers"]] == ["gigachat", "local"]
+    assert listed["active"] == "gigachat" and "GigaChat-2" in listed["spoken"]
+    assert picked["active"] == "local" and app.agent.registry.active_name == "local"
+
+
+def test_unknown_provider_is_a_spoken_refusal(tmp_path: Path) -> None:
+    # Arrange
+    app = two_profile_app(tmp_path)
+
+    async def go() -> tuple[int, str]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            response = await client.post("/api/providers", json={"name": "нет-такого"})
+            return response.status_code, response.json()["spoken"]
+
+    # Act
+    status, spoken = run(go())
+
+    # Assert: отказ назван, активный профиль не изменён (§17.6)
+    assert status == 404
+    assert "нет в конфиге" in spoken
+    assert app.agent.registry.active_name == "gigachat"
+
+
+def test_help_route_returns_the_same_lines_as_the_cli(tmp_path: Path) -> None:
+    # Arrange
+    app = two_profile_app(tmp_path)
+
+    # Act
+    lines = _get_json(app, "/api/help")["lines"]
+
+    # Assert: справка поверхности `web` — из единого источника §9
+    assert lines == list(help_lines("web", translator(RU)))
+    assert any("F6" in line for line in lines)
+
+
+def test_verbosity_cycles_three_states(tmp_path: Path) -> None:
+    # Arrange
+    app = two_profile_app(tmp_path)
+    app.verbosity = "normal"
+
+    # Act
+    first = _get_json(app, "/api/verbosity", method="post")
+    second = _get_json(app, "/api/verbosity", method="post")
+    third = _get_json(app, "/api/verbosity", method="post")
+
+    # Assert: normal → detailed → brief → normal, фраза с сервера (§17.5)
+    assert [first["mode"], second["mode"], third["mode"]] == ["detailed", "brief", "normal"]
+    assert first["spoken"].startswith("Подробности речи:")
+
+
+async def _get_json_body(client: httpx.AsyncClient, path: str, method: str) -> dict[str, Any]:
+    response = await getattr(client, method)(path)
+    return response.json()
+
+
+def _get_json(app: WebApp, path: str, *, method: str = "get") -> dict[str, Any]:
+    async def go() -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(app)), base_url="http://t"
+        ) as client:
+            return await _get_json_body(client, path, method)
+
+    return run(go())

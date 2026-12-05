@@ -210,6 +210,7 @@ MESSAGES: dict[str, str] = {
     ),
     "chat.model_now": "Модель: {name}.",
     "chat.provider_now": "Профиль {name}, модель {model}.",
+    "chat.choose_provider": "Выберите номер профиля:",
     "chat.no_dialogs": "Пока ни одного диалога.",
     "chat.untitled": "без названия",
     "chat.dialog_opened": "Диалог открыт, реплик: {n}.",

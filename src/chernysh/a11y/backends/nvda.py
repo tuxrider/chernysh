@@ -63,7 +63,8 @@ def _load_from_registry() -> Any:
     if _WIN_DLL is None:
         raise OSError(f"{DLL_NAME}: WinDLL доступен только на Windows")
     tried: list[str] = []
-    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+    hives = [getattr(winreg, name) for name in ("HKEY_LOCAL_MACHINE", "HKEY_CURRENT_USER")]
+    for hive in hives:
         for folder in _install_folders(winreg, hive):
             candidate = f"{folder}\\{DLL_NAME}"
             tried.append(candidate)

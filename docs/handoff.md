@@ -71,7 +71,7 @@ uv run chernysh doctor
 
 `.github/workflows/ci.yml` — матрица ubuntu/windows: ruff, формат, mypy, pytest,
 `-m golden`, дымовые `--version`/`chat --help`/`web --help`. Первый зелёный прогон
-— run 47518027350 (2026-12-05). Что он поймал и чего не видел локальный запуск:
+— run 47536137437 (2026-12-05): четыре job'а зелёные — `gates` и `axe` на ubuntu и windows, в axe «4 passed», а не пропуск. Что он поймал и чего не видел локальный запуск:
 `mypy` на Linux не знает `winreg`; `typer` при `GITHUB_ACTIONS` принудительно
 включает терминал, и справка теряла имена опций (ADR-0026); тест Escape проигрывал
 гонку со стримом на медленной машине. job `axe` подключён (матрица ubuntu+windows,

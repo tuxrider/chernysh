@@ -144,7 +144,7 @@
     Chromium на каждый пуш — значит получить красный CI без пользы. Теперь job
     `axe` есть: матрица ubuntu + windows, `uv sync --frozen --extra web --group
     browser`, `pytest -q -rs -m browser` — скелет, политика живых регионов, `F6`/
-    `Alt+3` и axe 0 critical/serious (ADR-0027).
+    `Alt+3` и axe 0 critical/serious (ADR-0027). Проверено на раннерах: run 47536137437 — job `axe ubuntu-latest` и `axe windows-latest` по «4 passed», то есть браузер там есть и страница чиста по axe.
 12. Документация — ✅ этот план, ADR-0023/0024/0025, правки ТЗ §10.1/§10.3/§16 и
     `docs/web.md` (запуск, маршруты, «событие → разметка», известные ограничения
     тарифа).
